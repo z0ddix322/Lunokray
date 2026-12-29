@@ -23,6 +23,7 @@ struct Slide {
 pub struct Visibility {
     /// 0 is visible, 1 is fully below the last pixel.
     amount: f32,
+    extra: f32,
     slide: Option<Slide>,
     linger: Option<Instant>,
     probe: Option<Instant>,
@@ -42,8 +43,10 @@ impl Visibility {
         self.amount < 1. || self.slide.is_some_and(|s| s.to == 0.)
     }
     pub fn offset(&self, s: Screen) -> f32 {
-        // Include the maximum configured bottom gap, even at fractional DPI.
-        (self.amount * (HEIGHT + 14.) * s.dpi).round() / s.dpi
+        (self.amount * self.distance() * s.dpi).round() / s.dpi
+    }
+    fn distance(&self) -> f32 {
+        HEIGHT + 14. + self.extra
     }
     pub fn translated(&self, mut p: Place, s: Screen) -> Place {
         p.bottom += self.offset(s);
@@ -65,7 +68,7 @@ impl Visibility {
     /// saw, even when preparing the menu took longer than a slide.
     pub fn begin_reveal(&mut self, now: Instant) {
         if self.presented > 0. && !self.fullscreen {
-            self.amount = (self.presented / (HEIGHT + 14.)).min(1.);
+            self.amount = (self.presented / self.distance()).min(1.);
             self.slide = None;
             self.set(now, true, true);
         }
@@ -105,9 +108,9 @@ impl Visibility {
         let threshold = if !self.visible() {
             3.
         } else if self.slide.is_some_and(|m| m.to == 1.) {
-            (HEIGHT + 14. - self.offset(s)).max(3.)
+            (self.distance() - self.offset(s)).max(3.)
         } else {
-            HEIGHT + 22.
+            self.distance() + 8.
         };
         p.y >= s.top + s.height - (threshold * s.dpi).ceil() as i32
     }
@@ -126,6 +129,8 @@ impl Visibility {
         self.set(now, now < until, motion);
     }
     pub fn update(&mut self, now: Instant, screen: Screen, cfg: &Config, state: Activity) {
+        let depth = cfg.strip_height(screen.reserved) + cfg.bottom + 2.;
+        self.extra = (depth - (HEIGHT + 14.)).max(0.);
         self.sample(now);
         if state.paused {
             self.set(now, false, false);

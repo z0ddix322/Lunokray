@@ -1,4 +1,4 @@
-# How Lunokray 2.8.0 uses your data
+# How Lunokray 2.9.0 uses your data
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md)
 
@@ -10,7 +10,7 @@ The profile lives in `%LOCALAPPDATA%\Lunokray`. You can paste that path into Fil
 
 | File or directory | What it holds |
 | --- | --- |
-| `preferences.json` | Display language, appearance, panel behavior, pointer and desktop menu options, notification preferences, and paths to selected wallpaper files |
+| `preferences.json` | Display language, panel styles, sizes and spacing, panel behavior, pointer and desktop menu options, notification preferences, and paths to selected wallpaper files |
 | `app-pins.json`, `Shortcuts\` | Pinned apps, app identifiers and copies of supported shortcuts. A shortcut can contain launch arguments. |
 | `icon-order.json`, `tray-order.json` | Ordering for app and tray icons |
 | `workspaces.json` | Workspace names, shortcut and mute settings, executable paths or Windows app IDs, and saved window positions, states, display names, work areas and DPI |
@@ -24,7 +24,7 @@ File paths can include your Windows user name and folder names. Keep the profile
 
 - **Launcher and Dock.** Lunokray reads installed apps, supported File Explorer pins, icons and open windows. Window titles support search, previews and unread counts for some apps. Choosing **Recent files** asks Windows for the selected app's recent documents. Changes to Lunokray pins stay in the local profile.
 - **Workspaces.** You decide which apps to add and when to record a layout. A layout snapshot records geometry for ordinary windows. It excludes document names, browser URLs, window captions and command-line arguments. Temporary window and process identifiers help match windows during the session. A workspace can start the selected programs and reposition matching windows. Those programs control their own session recovery.
-- **Keyboard and mouse.** **Win opens the launcher** enables handling of the Win key and supported taskbar shortcuts. Lunokray does not keep a keystroke history. The optional **Desktop context menu** uses the current Explorer view and selection to offer relevant actions. Hold **Shift** while right-clicking to use the Windows menu.
+- **Keyboard and mouse.** **Win opens the launcher** enables handling of the Win key and supported taskbar shortcuts. Lunokray does not keep a keystroke history. The optional **Desktop context menu** checks the desktop view and its selection when you right-click there. Hold **Shift** before pressing the right button to use the Windows menu or right-button drag. File Explorer windows keep their own menus.
 - **Pointers.** By default Lunokray draws its own pointers inside the app. **Use across Windows** requires a separate confirmation. The Windows-wide change lasts while Lunokray runs. Exiting restores the previous pointer scheme.
 - **Taskbar and sign-in.** Lunokray hides the Windows taskbar on displays it manages. A helper monitors the main process and restores the system bar on exit. **Start at sign-in** adds a shortcut to the current user's Startup folder.
 

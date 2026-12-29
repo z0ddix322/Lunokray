@@ -35,10 +35,14 @@ struct Anchor {
 
 // Hit rectangles are already transformed into the *displayed* panel canvas,
 // including its auto-hide offset. The canvas is narrower than a wide monitor.
-fn icon_rect(screen: Screen, hit: Rect) -> RECT {
+fn icon_rect(screen: Screen, hit: Rect, sizes: crate::sizing::Sizes) -> RECT {
     let (_, _, x, y) = screen.canvas();
-    let side = (hit.w.min(hit.h) * screen.dpi * 0.74).round().max(1.) as i32;
-    let left = x + ((hit.x + hit.w * 0.5) * screen.dpi - side as f32 * 0.5).round() as i32;
+    let scale = hit.h / crate::layout::HEIGHT;
+    let side = (scale * f32::from(sizes.icon) * screen.dpi).round().max(1.) as i32;
+    // The title of an ungrouped window extends to the right of its icon.
+    // Changing that width or the gap must not change the destination size.
+    let cell = hit.w.min(sizes.icon_step() * scale);
+    let left = x + ((hit.x + cell * 0.5) * screen.dpi - side as f32 * 0.5).round() as i32;
     let top = y + ((hit.y + hit.h * (21.5 / 44.)) * screen.dpi - side as f32 * 0.5).round() as i32;
     RECT {
         left,
@@ -384,11 +388,18 @@ pub(crate) struct Controller {
     active: Option<Transition>,
 }
 impl Controller {
-    pub fn anchor(&mut self, panel: HWND, screen: Screen, hit: Rect, calm: bool) {
+    pub fn anchor(
+        &mut self,
+        panel: HWND,
+        screen: Screen,
+        hit: Rect,
+        calm: bool,
+        sizes: crate::sizing::Sizes,
+    ) {
         self.launch = None;
         self.anchor = Some(Anchor {
             panel,
-            icon: icon_rect(screen, hit),
+            icon: icon_rect(screen, hit, sizes),
             calm,
         });
     }
@@ -536,6 +547,7 @@ mod tests {
             Screen::default(),
             Rect::new(15., 18., 30., 30.),
             false,
+            Default::default(),
         );
         fx.watch_launch("test");
         assert_eq!(fx.launch_key(), Some("test"));
@@ -549,6 +561,7 @@ mod tests {
             Screen::default(),
             Rect::new(15., 18., 30., 30.),
             false,
+            Default::default(),
         );
         fx.watch_launch("test");
         fx.tick(Instant::now(), false);
@@ -565,7 +578,10 @@ mod tests {
             dpi: 1.25,
             reserved: 48.,
         };
-        assert_eq!(icon_rect(wide, hit), rect(-2764, 894, -2730, 928));
+        assert_eq!(
+            icon_rect(wide, hit, Default::default()),
+            rect(-2764, 895, -2731, 928)
+        );
         let upper = Screen {
             left: 0,
             top: -2160,
@@ -574,7 +590,30 @@ mod tests {
             dpi: 3.,
             reserved: 48.,
         };
-        assert_eq!(icon_rect(upper, hit), rect(345, -300, 427, -218));
+        assert_eq!(
+            icon_rect(upper, hit, Default::default()),
+            rect(347, -298, 425, -220)
+        );
+        for icon in [18, 26, 32] {
+            for spacing in [5, 11, 20] {
+                let sizes = crate::sizing::Sizes {
+                    icon,
+                    spacing,
+                    ..Default::default()
+                };
+                let plain = icon_rect(
+                    upper,
+                    Rect {
+                        w: sizes.icon_step(),
+                        ..hit
+                    },
+                    sizes,
+                );
+                let titled = icon_rect(upper, Rect { w: 140., ..hit }, sizes);
+                assert_eq!(plain, titled);
+                assert_eq!(plain.right - plain.left, i32::from(icon) * 3);
+            }
+        }
     }
 
     #[test]
@@ -649,7 +688,13 @@ mod tests {
     fn disabled_motion_drops_pending_restore_and_forgets_the_anchor() {
         let now = Instant::now();
         let mut controller = Controller::default();
-        controller.anchor(HWND::default(), Screen::default(), Rect::default(), false);
+        controller.anchor(
+            HWND::default(),
+            Screen::default(),
+            Rect::default(),
+            false,
+            Default::default(),
+        );
         controller.active = Some(Transition {
             source: Source {
                 hwnd: HWND::default(),

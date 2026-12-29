@@ -224,9 +224,13 @@ impl Bar {
                 && !self.safe
                 && let Some(bounds) = bounds
             {
-                self.apps
-                    .window_fx
-                    .anchor(self.hwnd, self.screen, bounds, self.cfg.calm);
+                self.apps.window_fx.anchor(
+                    self.hwnd,
+                    self.screen,
+                    bounds,
+                    self.cfg.calm,
+                    self.cfg.sizes,
+                );
             }
             let commands = self.apps.dock_command(&id, action);
             self.execute(commands);

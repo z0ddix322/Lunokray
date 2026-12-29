@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.8.0">Version 2.8.0</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.9.0">Version 2.9.0</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
@@ -51,7 +51,10 @@ Unassigned workspace numbers keep their app menus. Lunokray also imports support
 
 <img src="docs/media/settings.png" width="100%" alt="The style gallery, Quick settings with vertical sliders, and the media player">
 
-- **Panel styles** lets you try seven designs on individual panels. Browse with arrows or the wheel, then click the preview to use that panel. **Apply to all** gives every panel the same style.
+**To get the blue and purple tiles above**, press **Ctrl + Alt + ,** and click **Panel styles** just above the color swatches. Choose **Settings**, then the third dot, **Arctic**. Click the preview to open Quick settings. [See the three steps in pictures](docs/guide.md#styles-and-pointers).
+
+- **Panel styles** offers seven designs. Choose a panel at the top and browse with the arrows or wheel. Each panel keeps its own choice. **Apply to all** gives every panel the same style.
+- **[Size and spacing](docs/guide.md#size-and-spacing)** lets you resize the bar, app icons and menus separately. Adjust the gaps and bottom margin while watching the bar. Right-click a divider inside the bar to jump straight to either appearance page.
 - **Compact islands** puts network, volume, audio output and power together. Battery information depends on the device. Open Quick settings for the tray, keyboard layout, workspaces and notifications.
 - **Glass and wallpaper** includes an aurora, a snowy cabin and support for local pictures and videos. Add snowfall to your own background or pause it.
 - **Games and video** can cover the bar on their display, including borderless windows that fill the monitor. Other displays keep their own bar. Auto-hide at the bottom edge is optional.
@@ -63,7 +66,7 @@ Unassigned workspace numbers keep their app menus. Lunokray also imports support
   <img src="docs/media/context.gif" width="100%" alt="The desktop context menu opening View and New submenus, followed by a file menu with Cut, Copy and Rename">
 </p>
 
-Enable **Desktop context menu** in **Language and interface** to use Lunokray’s menu on the desktop and supported desktop files. **Shift + right-click** opens the Windows menu. Unsupported items and selections that cannot be checked in time also use Windows.
+Enable **Desktop context menu** in **Language and interface** for the desktop background and supported desktop items. Hold **Shift** before you right-click or start a right-button drag to use Windows. File Explorer windows and unsupported selections keep their Windows menus.
 
 <img src="docs/media/pointers.png" width="100%" alt="Seventeen original Lunokray pointers, including text, link, busy and resize shapes">
 

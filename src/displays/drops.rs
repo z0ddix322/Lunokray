@@ -73,7 +73,7 @@ fn band(row: &Row, expanded: Option<usize>) -> Rect {
 impl Bar {
     /// Coordinate transform also handles fractional scaling and negative monitor origins.
     pub(crate) fn pin_slot_at(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.visible || self.pause_until.is_some() {
+        if !self.visible || self.pause_until.is_some() || self.shown[APPS].alpha < 0.7 {
             return None;
         }
         let p = self.shown[APPS];
@@ -134,7 +134,10 @@ impl Bar {
 
 impl Displays {
     pub(super) fn refresh_drops(&mut self, bar: &mut Bar) {
-        let visible = bar.visible && bar.pause_until.is_none() && bar.visibility.presented == 0.;
+        let visible = bar.visible
+            && bar.pause_until.is_none()
+            && bar.visibility.presented == 0.
+            && bar.shown[APPS].alpha >= 0.7;
         let r = if bar.expanded() == Some(APPS) {
             let mut r = bar.shown[APPS].rect();
             let h = (60. * r.h / (body(bar.page).1 + 2. * MARGIN)).min(r.h);

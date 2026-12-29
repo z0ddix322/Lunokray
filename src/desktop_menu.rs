@@ -1,5 +1,5 @@
-//! Optional, per-process Shell context menu. A press goes to Explorer normally.
-//! Only a completed click with a matching, already prepared view can be claimed.
+//! Optional context menu for the Windows desktop. The input thread claims an
+//! entire physical click and asks for a Shell selection only after release.
 //! The menu STA owns every Shell object and the layered window. Preview creates
 //! neither a listener, a window, nor a real selection.
 mod input;
@@ -9,6 +9,8 @@ mod scene;
 mod shell_view;
 
 use input::{Event, Gesture};
+#[cfg(feature = "review")]
+pub(crate) use popup::check_private_popup;
 use popup::{Decision, Popup};
 use shell_view::{Plan, Resolver};
 use std::sync::{
@@ -36,17 +38,25 @@ const CLASS: PCWSTR = w!("Lunokray.DesktopMenu.1");
 const WAKE: u32 = WM_APP + 47;
 const DISMISS: u32 = WM_APP + 48;
 
+// Hide/focus messages from an earlier use of the same HWND must never
+// dismiss a new popup that has already replaced it.
+thread_local! {
+    static SHOWING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn preview(items: bool) -> Result<(u32, u32, Vec<u8>)> {
     scene::preview(items)
 }
 
 #[cfg(test)]
 pub(crate) use scene::record_samples;
+pub(crate) use scene::set_clearance;
 
 #[derive(Default)]
 struct Shared {
     alive: AtomicBool,
     visible: AtomicBool,
+    serial: AtomicU32,
     passive: bool,
     ready: AtomicBool,
     worker: AtomicU32,
@@ -183,8 +193,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         match msg {
             WM_ERASEBKGND => LRESULT(1),
             WM_CLOSE | WM_CANCELMODE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_KILLFOCUS => {
-                if IsWindowVisible(h).as_bool() {
-                    let _ = PostMessageW(Some(h), DISMISS, WPARAM(0), LPARAM(0));
+                if let Some(serial) = SHOWING.get() {
+                    let _ = PostMessageW(Some(h), DISMISS, WPARAM(serial as usize), LPARAM(0));
                 }
                 LRESULT(0)
             }
@@ -250,6 +260,7 @@ struct Worker<'a> {
 }
 impl Worker<'_> {
     fn close(&mut self) -> Option<Plan> {
+        SHOWING.set(None);
         if self.shared.visible.swap(false, AcqRel) {
             Popup::hide(self.hwnd);
         }
@@ -258,51 +269,53 @@ impl Worker<'_> {
         Some(session.plan)
     }
     fn receive(&mut self, event: Event) {
-        match event {
-            Event::Prepare(gesture) => {
-                self.close();
-                if !gesture.live() {
-                    return;
-                }
-                let Some(plan) = self.resolver.prepare(gesture.site) else {
-                    return;
-                };
-                if !gesture.live() {
-                    return;
-                }
-                let Some(popup) = Popup::prepare(plan.target, plan.site.point, &mut self.spare)
-                else {
-                    return;
-                };
-                if self.shared.alive.load(Acquire) && gesture.ready() {
-                    self.session = Some(Session {
-                        gesture,
-                        plan,
-                        popup,
-                    });
-                }
-            }
-            Event::Show => {
-                let Some(s) = self.session.as_mut() else {
-                    return;
-                };
-                if !s.gesture.accepted() {
-                    self.close();
-                    return;
-                }
-                if !s.plan.still_selected() || !s.popup.show(self.hwnd) {
-                    let site = s.plan.site;
-                    Popup::hide(self.hwnd);
-                    self.close();
-                    site.native();
-                    return;
-                }
-                self.shared.visible.store(true, Release);
-            }
-            Event::Outside | Event::Cancel => {
+        let Event::Show(gesture) = event else {
+            if self.session.as_ref().is_some_and(|s| !s.gesture.active()) {
                 self.close();
             }
+            return;
+        };
+        if !gesture.claim() {
+            return;
         }
+        self.close();
+        if !gesture.current() {
+            return;
+        }
+        let Some(plan) = self.resolver.prepare(gesture.site, || gesture.current()) else {
+            gesture.fallback();
+            return;
+        };
+        if !gesture.current() {
+            return;
+        }
+        let Some(mut popup) = Popup::prepare(plan.target, plan.site.point, &mut self.spare) else {
+            gesture.fallback();
+            return;
+        };
+        let selected = gesture.current() && plan.still_selected();
+        if !selected || !gesture.current() {
+            self.spare = Some(popup.recycle());
+            gesture.fallback();
+            return;
+        }
+        SHOWING.set(Some(gesture.serial));
+        let shown = popup.show(self.hwnd);
+        if !shown || !gesture.finish() {
+            SHOWING.set(None);
+            Popup::hide(self.hwnd);
+            self.spare = Some(popup.recycle());
+            if !shown {
+                gesture.fallback();
+            }
+            return;
+        }
+        self.shared.visible.store(true, Release);
+        self.session = Some(Session {
+            gesture,
+            plan,
+            popup,
+        });
     }
     fn dispatch(&mut self, msg: &MSG) {
         if msg.hwnd.is_invalid() && msg.message == WAKE {
@@ -314,8 +327,14 @@ impl Worker<'_> {
             return;
         }
         if msg.hwnd == self.hwnd && self.shared.visible.load(Acquire) {
-            if msg.message == DISMISS {
+            if self.session.as_ref().is_some_and(|s| !s.gesture.active()) {
                 self.close();
+                return;
+            }
+            if msg.message == DISMISS {
+                if SHOWING.get() == Some(msg.wParam.0 as u32) {
+                    self.close();
+                }
                 return;
             }
             if matches!(
@@ -325,7 +344,9 @@ impl Worker<'_> {
                     | WM_LBUTTONDOWN
                     | WM_LBUTTONUP
                     | WM_RBUTTONDOWN
+                    | WM_RBUTTONUP
                     | WM_MBUTTONDOWN
+                    | WM_MBUTTONUP
                     | WM_TIMER
                     | WM_KEYDOWN
                     | WM_SYSKEYDOWN
@@ -335,17 +356,18 @@ impl Worker<'_> {
                 };
                 let decision = s.popup.handle(msg, s.plan.site.root());
                 if let Some(d) = decision {
+                    let gesture = s.gesture.clone();
                     if let Some(plan) = self.close()
                         && let Decision::Invoke(sub, action) = d
-                        && self.shared.alive.load(Acquire)
+                        && gesture.active()
                         && crate::shell::pid(self.parent) == std::process::id()
                     {
                         plan.execute(self.parent, sub, action);
                     }
-                } else if !s.popup.refresh(msg)
-                    && let Some(plan) = self.close()
-                {
-                    plan.site.native();
+                } else if !s.popup.refresh(msg) {
+                    // Once the custom menu appeared, a later paint failure
+                    // must not open another context menu behind it.
+                    self.close();
                 }
                 return;
             }

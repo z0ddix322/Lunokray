@@ -40,7 +40,7 @@ fn slider(id: &str) -> bool {
     matches!(
         id,
         "m:seek" | "m:volume" | "s:dial" | "s:light" | "quick:slider"
-    )
+    ) || id.starts_with("size:track:")
 }
 fn item(i: usize, l: &Layer, p: Place, expanded: bool, x: f32, y: f32) -> Option<Target> {
     if p.alpha < 0.7 || !p.rect().contains(x, y) {
@@ -325,6 +325,9 @@ impl Bar {
     }
     pub fn cancel_press(&mut self) {
         if let Some(p) = self.press.take() {
+            if p.target.id.starts_with("size:track:") {
+                self.cancel_size_drag();
+            }
             if p.target.id == "m:seek" {
                 self.sound.cancel_seek();
             }
@@ -404,6 +407,10 @@ impl Bar {
             return;
         }
         if button == 0 && slider(&t.id) {
+            if t.id.starts_with("size:track:") && !captured {
+                self.cancel_size_drag();
+                return;
+            }
             self.event(t.index, t.event(x, y, Kind::Up));
             return;
         }
@@ -451,9 +458,13 @@ impl Bar {
             return;
         }
         if kind == Kind::Click && t.id.starts_with("a:t:") && self.cfg.motion && !self.safe {
-            self.apps
-                .window_fx
-                .anchor(self.hwnd, self.screen, t.bounds, self.cfg.calm);
+            self.apps.window_fx.anchor(
+                self.hwnd,
+                self.screen,
+                t.bounds,
+                self.cfg.calm,
+                self.cfg.sizes,
+            );
         }
         if t.id == "p:check" && self.editor.focus == "p:edit" && kind == Kind::Click {
             // Use the same undoable edit for the toolbar and Ctrl+L.
@@ -584,6 +595,9 @@ impl Bar {
         }
         if self.page.is_empty() {
             return false;
+        }
+        if self.page == "sizes" && !ctrl && self.sizing_key(k, shift) {
+            return true;
         }
         if self.page == "gallery" && !ctrl && matches!(k, 37 | 39 | 13) {
             return self.gallery_event(&Event {

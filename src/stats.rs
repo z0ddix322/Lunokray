@@ -168,6 +168,12 @@ impl Bar {
         document["UiLanguage"] = serde_json::json!(crate::i18n::language().tag());
         document["LanguagePreference"] = serde_json::json!(self.cfg.language.tag());
         document["Islands"] = serde_json::json!(self.cfg.islands);
+        let mut idle = self.geometry();
+        idle.active = None;
+        document["SizeSettings"] = serde_json::json!({
+            "Sizes": self.cfg.sizes, "Bottom": self.cfg.bottom,
+            "HeightPx": (idle.row()[crate::layout::APPS].h * self.screen.dpi).round() as i32
+        });
         document["DesktopMenu"] =
             serde_json::json!(self.desktop_menu.as_ref().is_some_and(|menu| menu.ready()));
         document["CustomPointers"] = serde_json::json!(self.cfg.custom_pointers);

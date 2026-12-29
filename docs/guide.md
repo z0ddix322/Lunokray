@@ -1,4 +1,4 @@
-# Lunokray 2.8.0 user guide
+# Lunokray 2.9.0 user guide
 
 Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a calendar and optional live wallpaper on Windows 11.
 
@@ -50,12 +50,12 @@ Hover over a running app to see one thumbnail per window. Duplicate titles are n
 
 ### Right-click actions
 
-- **Start** opens Windows tools. Right-click the divider beside the Dock for Task Manager, Windows taskbar settings and Lunokray settings.
+- **Start** opens Windows tools. Right-click the divider inside the Dock for Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles** and **Size and spacing**. The space between two islands belongs to the desktop.
 - **An app icon** offers pinning, window and launch actions. Depending on the app, you can open its location, inspect properties or request administrator privileges through Windows. Shift-click or middle-click an icon to request another window.
 - **Shift + right-click** opens commands for a window or group. Right-click an individual thumbnail to address only that window.
 - **Recent files** asks Windows for documents associated with the selected app. Some apps maintain separate lists that Windows does not expose.
 - **The speaker, network, clock, layout, power, notifications and Bluetooth** each have context-specific controls. Right-clicking an icon inside the tray opens that app's own menu.
-- **Desktop context menu** is optional under **Language and interface**. It offers Explorer actions for supported desktop and file selections. Hold **Shift** and right-click to use the native Windows menu.
+- **Desktop context menu** is optional under **Language and interface**. It opens after you release the right button on the desktop background or a supported desktop item. Hold **Shift** before pressing the right button for the Windows menu or a Windows right-button drag. File Explorer windows keep their usual menus. If Lunokray cannot verify the selection in time, Windows handles the menu.
 
 ## Set up a workspace
 
@@ -98,9 +98,36 @@ The Win-key actions below apply when **Win opens the launcher** is on. Open **Lo
 
 Windows keeps **Win + E**, **Win + D**, **Win + S**, **Win + Tab**, **Win + A** and **Win + N**.
 
+## Size and spacing
+
+Press **Ctrl + Alt + ,** and choose **Size and spacing** below **Language and interface**. Right-clicking a divider inside the Dock gives you a shortcut to the same page. The editor stays in place while you change the bar.
+
+![Look and behavior and the six live size controls](media/sizing.png)
+
+Start with **Compact**, **Default** or **Large**, then adjust any of the six sliders. The same settings apply to all displays. Windows scaling and available space determine the final size on each screen.
+
+| Control | What changes |
+| --- | --- |
+| Bar scale | Resize the row from 75% to 150%. The pixel readout shows the height on this display. |
+| Icon size | Resize Dock icons from 18 to 32 units before scaling. |
+| Icon spacing | Set the space between icons. The minimum grows for small icons to keep each one easy to click. |
+| Section spacing | Move the islands closer together or farther apart. |
+| Bottom margin | Leave up to 24 units below the bar, or set it to zero to reach the edge. |
+| Menu scale | Resize popup menus from 80% to 125%. This editor stays at a fixed size. |
+
+Drag a slider, scroll over its row or use the minus and plus buttons. **Tab** or **Up / Down** selects a row. **Left / Right** changes the value, and **Home / End** selects the minimum or maximum. Changes take effect immediately. **Esc** during a drag cancels that drag. **Undo changes** returns all six controls to their values when you opened the editor. **Done** closes it.
+
 ## Styles and pointers
 
-Open **Look and behavior → Panel styles**. Choose a panel such as Quick settings, the launcher, the player or the calendar. Use the arrows, dots or mouse wheel to cycle through seven designs. The gallery applies each choice to that panel as you browse. Click its live preview to open the panel. **Apply to all** can replace separate choices and asks for confirmation if other panels have custom styles.
+Press **Ctrl + Alt + ,** to open **Look and behavior**. Click the **Panel styles** label above the color swatches. You can also right-click a divider inside the Dock and choose **Panel styles**.
+
+To reproduce the Quick settings layout in the project screenshots, select **Settings** at the top left, then click the **third dot** under the preview for **Arctic**. Click the preview to open Quick settings. Later you can open it with the network icon. Each screenshot shows a separate panel.
+
+![From Look and behavior to Arctic in three steps, with the controls highlighted](media/gallery.png)
+
+Choose another panel at the top, such as **Player**, and use the arrows, dots or mouse wheel to try seven designs. The gallery applies each choice to that panel as you browse. **Apply to all** asks for confirmation before replacing any other custom choices.
+
+With Lunokray running, shortcuts that invoke `Lunokray.exe --gallery` and `Lunokray.exe --sizes` open the two pages directly.
 
 Use the small control at the right of the theme row for the detailed editor. Select a whole section or one menu. **Wallpaper backdrop** uses the current wallpaper thumbnail where available. **Inherit** returns a menu to its section's style. In the editor, click **Apply** to keep changes or go back to discard the preview.
 

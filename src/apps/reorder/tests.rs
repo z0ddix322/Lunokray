@@ -59,17 +59,101 @@ fn ids(a: &Apps) -> String {
 }
 fn drag(a: &mut Apps, src: usize, dst: usize, swap: bool, scale: f32) {
     let name = format!("a:t:{}", app_token(&a.groups[src].app));
+    let step = a.dock_size.step;
     let rect = Rect::new(
-        123. + src as f32 * STEP * scale,
+        123. + src as f32 * step * scale,
         71.,
-        STEP * scale,
+        step * scale,
         44. * scale,
     );
     let at = (rect.x + rect.w * 0.56, rect.y + rect.h * 0.57);
     a.begin_icons(&name, rect, at, true);
     assert!(a.drag_active());
-    a.follow_icons(at.0 + (dst as f32 - src as f32) * STEP * scale, at.1, swap);
+    a.follow_icons(at.0 + (dst as f32 - src as f32) * step * scale, at.1, swap);
 }
+
+#[test]
+fn custom_icon_cells_match_hits_hover_and_external_pin_targets() {
+    use crate::ui::Draw;
+    let mut a = Apps::offline();
+    a.preview_pins(MAX_VISIBLE + 1);
+    let default = a.width();
+    assert_eq!(default, MAX_VISIBLE as f32 * STEP);
+    let mut pin_strip = Ui::new(692., 460., WHITE);
+    a.draw_pin_row(&mut pin_strip);
+    for (icon, gap, step, image) in [
+        (0, 0, 28., 18.),
+        (18, 19, 37., 18.),
+        (26, 11, 37., 26.),
+        (32, 5, 37., 32.),
+        (u8::MAX, u8::MAX, 52., 32.),
+    ] {
+        a.set_dock_sizes(icon, gap);
+        assert_eq!(a.width(), MAX_VISIBLE as f32 * step);
+        assert_eq!(a.row_slot(STEP * 1.49), 1);
+        let mut pins = Ui::new(692., 460., WHITE);
+        a.draw_pin_row(&mut pins);
+        assert!(pins.ops == pin_strip.ops);
+        let mut bar = Ui::new(a.width(), 44., WHITE);
+        a.strip(&mut bar, Some(Instant::now()));
+        assert_eq!(bar.hits.len(), MAX_VISIBLE);
+        for (i, h) in bar.hits.iter().enumerate() {
+            let x = i as f32 * step;
+            assert_eq!(h.rect, Rect::new(x, 0., step, 44.));
+            assert_eq!(a.pin_slot(x + step * 0.49), i);
+            assert_eq!(a.pin_slot(x + step * 0.51), (i + 1).min(MAX_VISIBLE - 1));
+        }
+        assert_eq!(bar.hits.last().unwrap().id, "a:more");
+        let icon_rects = |ui: &Ui| {
+            ui.ops
+                .iter()
+                .filter_map(|op| match op {
+                    Draw::Gradient(r, ..) => Some(*r),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let images = icon_rects(&bar);
+        assert_eq!(images.len(), MAX_VISIBLE - 1);
+        for (i, r) in images.iter().enumerate() {
+            assert_eq!(r.w, image);
+            assert_eq!(r.x + image * 0.5, (i as f32 + 0.5) * step);
+        }
+        let mut hover = Ui::new(a.width(), 44., WHITE);
+        hover.hover = bar.hits[1].id.clone();
+        a.strip(&mut hover, Some(Instant::now()));
+        hover.ops.clear();
+        hover.hits.clear();
+        hover.time += 0.2;
+        a.strip(&mut hover, Some(Instant::now()));
+        let over = icon_rects(&hover)[1];
+        assert!(over.w > image && over.w < step && over.y + over.h <= 38.);
+        assert_eq!(over.x + over.w * 0.5, 1.5 * step);
+        assert_eq!(bar.hits[1].rect, hover.hits[1].rect);
+    }
+}
+
+#[test]
+fn resizing_cancels_stale_drag_but_preserves_the_original_order() {
+    let mut a = Apps::offline();
+    a.demo_catalogue();
+    let mut expected = a.icon_ids(Lane::Dock);
+    a.set_dock_sizes(18, 5);
+    drag(&mut a, 1, 4, false, 1.25);
+    a.set_dock_sizes(18, 5);
+    assert!(a.drag_active());
+    a.set_dock_sizes(32, 20);
+    assert!(!a.drag_active());
+    assert!(a.finish_icons(true));
+    assert_eq!(a.icon_ids(Lane::Dock), expected);
+    drag(&mut a, 4, 1, true, 0.75);
+    assert!(a.finish_icons(true));
+    expected.swap(4, 1);
+    assert_eq!(a.icon_ids(Lane::Dock), expected);
+    a.set_dock_sizes(26, 11);
+    assert_eq!(a.icon_ids(Lane::Dock), expected);
+}
+
 #[test]
 fn dock_mixes_pins_and_open_apps_without_pinning_or_modifying_the_launcher() {
     let dir = Temp::new();

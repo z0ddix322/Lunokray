@@ -9,7 +9,13 @@ impl Bar {
             APPS => {
                 self.apps.badges = self.cfg.taskbar.badges;
                 self.apps.flash = self.cfg.taskbar.flash;
-                views::apps(&mut ui, &mut self.apps, frame, &self.cfg.taskbar);
+                views::apps(
+                    &mut ui,
+                    &mut self.apps,
+                    frame,
+                    &self.cfg.taskbar,
+                    self.cfg.sizes.icon,
+                );
             }
             MUSIC => {
                 self.sound.pill(&mut ui, self.pip.quick(), &self.apps);
@@ -69,6 +75,7 @@ impl Bar {
                 self.pip.music(&mut ui);
             }
             "personal" => crate::personal::draw(self, &mut ui),
+            "sizes" => self.draw_sizes(&mut ui),
             "spaces" => crate::workspaces::draw(self, &mut ui),
             "controls" => crate::control_styles::draw(self, &mut ui, theme.design),
             "gallery" => self.draw_gallery(&mut ui, now),
@@ -119,34 +126,51 @@ impl Bar {
             let (w, h) = if expanded { body(id) } else { (*width, HEIGHT) };
             let ui = self.scene(i, w, h, id, now);
             let pad = if expanded { MARGIN } else { 0. };
-            let place = (i == APPS || !expanded || id == "tray").then_some(self.motion.to[i]);
+            let place = (i == APPS || !expanded || id == "tray" || self.cfg.sizes.menus != 100)
+                .then_some(self.motion.to[i]);
             self.layers[i] = Some(
                 self.renderer
                     .texture_for(ui, pad, &mut self.editor, place)?,
             );
         }
+        if self.page == "sizes" && (self.changed & 16 != 0 || self.menu.is_none()) {
+            let (w, h) = body("sizes");
+            let ui = self.scene(CONTROL, w, h, "sizes", now);
+            let place = crate::sizing::place(self.screen.logical(), self.screen.dpi);
+            let layer = self
+                .renderer
+                .texture_for(ui, MARGIN, &mut self.editor, Some(place))?;
+            self.menu = Some((layer, place));
+        }
         if self.page == "appmenu" && (self.changed & 16 != 0 || self.menu.is_none()) {
             let (w, h) = self.apps.menu_size();
             let (w, h) = (w.max(8.), h.max(8.));
             let ui = self.scene(4, w, h, "appmenu", now);
-            let layer = self.renderer.texture(ui, 10., &mut self.editor)?;
             let (sw, sh) = self.screen.logical();
-            let scale = 1.0_f32
-                .min((sh - 72.) / (h + 20.))
+            let inset = self.strip_inset() + 8.;
+            let scale = self
+                .cfg
+                .sizes
+                .menu_scale()
+                .min((sh - inset - 16.).max(1.) / (h + 20.))
                 .min((sw - 30.) / (w + 20.));
             let (w, h) = ((w + 20.) * scale, (h + 20.) * scale);
-            let x = (self.menu_anchor.0 - w / 2.).clamp(7., sw - w - 7.).round();
-            self.menu = Some((
-                layer,
-                Place {
-                    x,
-                    bottom: sh - 56.,
-                    w,
-                    h,
-                    r: 18.,
-                    alpha: 1.,
-                },
-            ));
+            let x = (self.menu_anchor.0 - w / 2.)
+                .clamp(7., (sw - w - 7.).max(7.))
+                .round();
+            let place = Place {
+                x,
+                bottom: sh - inset,
+                w,
+                h,
+                r: 18. * scale,
+                alpha: 1.,
+            }
+            .aligned(self.screen.dpi);
+            let layer = self
+                .renderer
+                .texture_for(ui, 10., &mut self.editor, Some(place))?;
+            self.menu = Some((layer, place));
         }
         self.changed = 0;
         Ok(())
@@ -251,20 +275,19 @@ impl Bar {
         }
         // Once the shape is stationary, animated media and hover effects can update
         // just their own capsule in the retained DIB. Any geometry change repaints all.
-        let row_only = self.visible
-            && self.menu.is_none()
-            && self.peek.is_none()
-            && self.toast.is_none()
-            && drag.is_none();
+        let clear_row =
+            self.visible && self.peek.is_none() && self.toast.is_none() && drag.is_none();
+        let row_only = clear_row && self.menu.is_none();
         let reusable = row_only && p >= 1.;
         let slide = self.visibility.offset(self.screen);
         // Keep the frame DWM already displays at t=0. Painting a frozen, rounded
         // bitmap through the same clip twice can change its edge by a pixel,
         // especially if a second click interrupts a transition at fractional DPI.
-        // Reset on material/monitor changes and never retain transient overlays.
+        // The first frame of an opening overlay is still the previous row.
+        // Reset on material/monitor changes and never retain a visible overlay.
         if p == 0.
             && self.row_presented
-            && row_only
+            && clear_row
             && row == self.shown
             && slide == self.visibility.presented
         {
@@ -327,7 +350,14 @@ impl Bar {
             }
             if let Some((layer, place)) = &self.menu {
                 let mut pos = *place;
-                pos.alpha = (p * 2.6).min(1.);
+                pos.alpha = if self.page == "sizes"
+                    && (self.press.is_some()
+                        || now.saturating_duration_since(self.opened) >= Duration::from_millis(148))
+                {
+                    1.
+                } else {
+                    (p * 2.6).min(1.)
+                };
                 self.renderer.backdrop(pos, 0xff121217);
                 self.renderer.composite(&layer.bmp, pos, 1.)?;
             }

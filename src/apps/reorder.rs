@@ -71,6 +71,25 @@ pub(super) fn demo_app(i: usize) -> App {
     )
 }
 impl Apps {
+    pub(crate) fn set_dock_sizes(&mut self, icon: u8, spacing: u8) {
+        let next = super::DockSize::new(icon, spacing);
+        if self.dock_size == next {
+            return;
+        }
+        // A captured Dock drag carries its original hit rectangles. Never
+        // commit it against a different grid, even on a second display.
+        if self
+            .arrangement
+            .grab
+            .as_ref()
+            .is_none_or(|g| g.lane == Lane::Dock)
+        {
+            self.arrangement.invalidate();
+        }
+        self.split_drag = None;
+        self.strip_motion = Default::default();
+        self.dock_size = next;
+    }
     pub(super) fn arrangement_is_empty(&self) -> bool {
         self.arrangement.saved.dock.is_empty()
     }
@@ -86,7 +105,7 @@ impl Apps {
         if let Some(slot) = self.separate_slot(x) {
             return slot;
         }
-        self.row_slot(x)
+        ((x / self.dock_size.step).round().max(0.) as usize).min(strip_count(&self.groups))
     }
     pub(crate) fn row_slot(&self, x: f32) -> usize {
         ((x / STEP).round().max(0.) as usize).min(strip_count(&self.groups))
@@ -703,6 +722,11 @@ impl Apps {
 
     pub fn strip(&mut self, ui: &mut Ui, frame: Option<Instant>) {
         let primary = frame.is_some();
+        let size = self.dock_size;
+        let step = size.step;
+        if ui.motion && self.arrangement.grab.is_none() && self.split_drag.is_none() {
+            self.strip_motion.update(ui, "a:t:")
+        }
         if self.draw_separate(ui, primary) {
             return;
         }
@@ -712,26 +736,23 @@ impl Apps {
             .grab
             .as_ref()
             .filter(|g| primary && g.lane == Lane::Dock);
-        if ui.motion && grab.is_none() {
-            self.strip_motion.update(ui, "a:t:")
-        }
         let n = strip_count(&self.groups);
         if let Some(g) = grab
             && let Some(dst) = g.target
         {
-            let x = dst as f32 * STEP;
-            ui.rect(x + 2., 4., STEP - 4., 36., 10., 0x22ffffff);
-            ui.rect(x + 9., 39., STEP - 18., 2.5, 1.25, ui.accent);
+            let x = dst as f32 * step;
+            ui.rect(x + 2., 4., step - 4., 36., 10., 0x22ffffff);
+            ui.rect(x + 9., 39., step - 18., 2.5, 1.25, ui.accent);
         }
         for (i, g) in self.groups.iter().take(n).enumerate() {
             let id = format!("a:t:{}", app_token(&g.app));
-            let x = i as f32 * STEP;
+            let x = i as f32 * step;
             // Keep the drop targets on the stationary grid even while the
             // artwork is moving. The original pressed target owns the drag.
             if grab.is_some() {
-                ui.raw_hit(&id, x, 0., STEP, 44., &g.app.name);
+                ui.raw_hit(&id, x, 0., step, 44., &g.app.name);
             } else {
-                ui.raw_button(&id, x, 0., STEP, 44., 10., &g.app.name);
+                ui.raw_button(&id, x, 0., step, 44., 10., &g.app.name);
             }
             if grab.is_some_and(|m| m.src == i) {
                 continue;
@@ -740,7 +761,7 @@ impl Apps {
                 self.arrangement
                     .slides
                     .get(i)
-                    .map_or(x, |s| s.at(now) * STEP)
+                    .map_or(x, |s| s.at(now) * step)
             } else {
                 x
             };
@@ -751,10 +772,10 @@ impl Apps {
             };
             let (attention, unread) = self.attention.indicators(g);
             if self.flash && attention {
-                ui.rect(x + 1.5, 3.5, STEP - 3., 37., 10., 0x52ff9860);
-                ui.rect(x + 9., 38., STEP - 18., 3., 1.5, 0xffffae71);
+                ui.rect(x + 1.5, 3.5, step - 3., 37., 10., 0x52ff9860);
+                ui.rect(x + 9., 38., step - 18., 3., 1.5, 0xffffae71);
             }
-            self.zoom_photo(ui, &g.app, (x + STEP / 2., 21.5), (26., 29.), t);
+            self.zoom_photo(ui, &g.app, (x + step / 2., 21.5), size.zoom(), t);
             if self.badges
                 && let Some(n) = unread
             {
@@ -766,7 +787,7 @@ impl Apps {
                 } else {
                     14.
                 };
-                let left = x + STEP - w;
+                let left = x + size.badge_right() - w;
                 ui.rect(left - 1., 1., w + 2., 16., 8., 0xff25222e);
                 ui.rect(left, 2., w, 14., 7., 0xfffb5268);
                 ui.center(left, 1.5, w, 14., &count, 9.3, WHITE, 700);
@@ -781,7 +802,7 @@ impl Apps {
                     5.
                 };
                 ui.rect(
-                    x + (STEP - width) * 0.5,
+                    x + (step - width) * 0.5,
                     38.5,
                     width,
                     3.,
@@ -791,18 +812,31 @@ impl Apps {
             }
         }
         if let Some(g) = grab {
-            let cx = (g.cursor.0 + 0.5) * STEP;
+            let cx = (g.cursor.0 + 0.5) * step;
             let cy = 20.5 + g.cursor.1 * 44.;
-            ui.rect(cx - 17.5, cy - 17., 35., 35., 11., 0xe5373b4c);
-            self.photo(ui, &self.groups[g.src].app, cx - 15., cy - 15., 30.);
+            let tile = (size.icon + 9.).min(step - 2.).min(35.);
+            let lifted = (size.icon + 4.).min(tile - 2.);
+            ui.rect(
+                cx - tile / 2.,
+                cy - tile / 2. + 0.5,
+                tile,
+                tile,
+                11.,
+                0xe5373b4c,
+            );
+            self.photo(
+                ui,
+                &self.groups[g.src].app,
+                cx - lifted / 2.,
+                cy - lifted / 2.,
+                lifted,
+            );
         }
         if self.groups.len() > MAX_VISIBLE {
-            let x = n as f32 * STEP;
-            ui.button("a:more", x, 0., STEP, 44., 10., "Ещё приложения");
-            ui.icon(x, 0., STEP, 44., "\u{e712}", 19., WHITE);
+            size.more(ui, n as f32 * step);
         }
         if primary && let Some(at) = self.pin_cursor {
-            Self::draw_marker(ui, (at as f32 * STEP).min(n as f32 * STEP), 0.);
+            Self::draw_marker(ui, at.min(n) as f32 * step, 0.);
         }
     }
     pub(super) fn draw_grid(&mut self, ui: &mut Ui) {

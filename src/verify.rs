@@ -1,5 +1,6 @@
 //! Render test frames from the application's own display list only. No desktop capture.
 mod experience;
+mod sizing;
 mod taskbar;
 use crate::{bar::Bar, layout::*, shell::Screen};
 use std::{
@@ -61,6 +62,9 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
             | "gallery-tiles"
             | "controls-tiles"
             | "personal"
+            | "sizes"
+            | "sizes-large"
+            | "sizes-compact"
             | "spaces"
             | "spaces-ready"
             | "idle"
@@ -118,13 +122,17 @@ fn settle(bar: &mut Bar) -> Result<()> {
 }
 impl Bar {
     pub(crate) fn click_id(&mut self, which: &str) -> bool {
-        for (i, l) in self.layers.iter().enumerate() {
-            let Some(l) = l else { continue };
+        let layers = self.menu.iter().map(|(layer, p)| (layer, *p)).chain(
+            self.layers
+                .iter()
+                .zip(self.shown)
+                .filter_map(|(l, p)| l.as_ref().map(|l| (l, p))),
+        );
+        for (l, p) in layers {
             let Some(hit) = l.ui.hits.iter().find(|h| h.id == which) else {
                 continue;
             };
             let r = hit.rect;
-            let p = self.shown[i];
             let x = p.x + (l.pad + r.x + r.w / 2.) * p.w / (l.ui.width + l.pad * 2.);
             let y = p.rect().y + (l.pad + r.y + r.h / 2.) * p.h / (l.ui.height + l.pad * 2.);
             let Some(target) = self.target(x, y) else {
@@ -600,7 +608,8 @@ fn exercise_icons(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Value
         if dpi == 1.25 || dpi == 2. {
             screen.left = -width
         }
-        bar.cfg.compact = dpi == 1.25;
+        bar.cfg.sizes.panel = if dpi == 1.25 { 87 } else { 100 };
+        bar.cfg.sizes.gap = if dpi == 1.25 { 5 } else { 7 };
         bar.cfg.motion = dpi != 1.5;
         bar.reset_screen(screen)?;
         settle(bar)?;
@@ -1231,6 +1240,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         "clock",
         "hub",
         "look",
+        "sizes",
         "personal",
         "gallery",
         "spaces",
@@ -1275,8 +1285,8 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         }
         let cost = at.elapsed().as_secs_f64() * 1000. / 14.;
         save(&bar, &dir, page)?;
-        let i = slot(page);
-        checks.push(serde_json::json!({"page":page,"same":same,"diff_alpha":edge,"cost_ms":cost,"rect":[bar.shown[i].x,bar.shown[i].rect().y,bar.shown[i].w,bar.shown[i].h]}));
+        let p = bar.menu.as_ref().map_or(bar.shown[slot(page)], |(_, p)| *p);
+        checks.push(serde_json::json!({"page":page,"same":same,"diff_alpha":edge,"cost_ms":cost,"rect":[p.x,p.rect().y,p.w,p.h]}));
         bar.close(false);
         settle(&mut bar)?;
     }
@@ -1472,6 +1482,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         bar.close(false);
         settle(&mut bar)?;
     }
+    sizing::exercise(&mut bar, &dir, &mut actions)?;
     experience::exercise(&mut bar, &dir, &mut actions)?;
     exercise_panels(&mut bar, &dir, &mut actions)?;
     exercise_icons(&mut bar, &dir, &mut actions)?;

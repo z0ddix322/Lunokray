@@ -78,7 +78,9 @@ impl Selection {
     }
     fn pick(&self, group: usize, page: &str) -> Choice {
         let key = match page {
-            "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "gallery" => "look",
+            "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "gallery" | "sizes" => {
+                "look"
+            }
             "notices_access" => "notices",
             p => p,
         };

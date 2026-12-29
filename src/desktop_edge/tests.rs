@@ -14,13 +14,13 @@ fn screen(dpi: f32) -> Screen {
 #[test]
 fn the_last_pixel_is_reachable_without_widening_the_hit_target() {
     for dpi in [0.75, 1., 1.25, 1.5, 1.75, 2., 2.25, 3., 5.] {
-        for bottom in [0., 2., 4., 8., 12., 14.] {
+        for bottom in [0., 2., 4., 8., 12., 14., 24.] {
             for reserved in [0., 36., 48., 70., 120.] {
                 let s = Screen {
                     reserved,
                     ..screen(dpi)
                 };
-                let b = Bounds::new(s, bottom).unwrap();
+                let b = Bounds::new(s, bottom, 44.).unwrap();
                 assert_eq!(b.left + b.width, 0);
                 assert_eq!(b.top + b.height, 920);
                 assert!(b.width as f32 <= 6. * dpi);
@@ -33,21 +33,22 @@ fn the_last_pixel_is_reachable_without_widening_the_hit_target() {
 
 #[test]
 fn no_edge_for_invalid_geometry_or_disabled_panels() {
-    assert!(Bounds::new(screen(0.), 4.).is_none());
-    assert!(Bounds::new(screen(f32::NAN), 4.).is_none());
-    assert!(Bounds::new(screen(1.), f32::NAN).is_none());
+    assert!(Bounds::new(screen(0.), 4., 44.).is_none());
+    assert!(Bounds::new(screen(f32::NAN), 4., 44.).is_none());
+    assert!(Bounds::new(screen(1.), f32::NAN, 44.).is_none());
     assert!(
         Bounds::new(
             Screen {
                 left: i32::MAX,
                 ..screen(1.)
             },
-            4.
+            4.,
+            44.
         )
         .is_none()
     );
     let mut edges = Edges::default();
-    edges.sync([(HWND::default(), screen(1.), false)], 4.);
+    edges.sync([(HWND::default(), screen(1.), false, 44.)], 4.);
     assert!(edges.0.is_empty());
     assert_eq!(
         edges.event(&MSG {
@@ -61,7 +62,7 @@ fn no_edge_for_invalid_geometry_or_disabled_panels() {
 #[test]
 fn the_visible_line_brightens_without_a_hole_at_the_corner() {
     for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
-        let b = Bounds::new(screen(dpi), 12.).unwrap();
+        let b = Bounds::new(screen(dpi), 12., 44.).unwrap();
         let renderer = Renderer::new(b.width, b.height, 0, 0, 1.).unwrap();
         let peak = |state| {
             b.draw(&renderer, state).unwrap();
@@ -128,7 +129,7 @@ fn offscreen_desktop_edge_lifecycle() {
         )
         .unwrap();
         let mut edges = Edges::default();
-        edges.sync([(host.0, s, true)], 12.);
+        edges.sync([(host.0, s, true, 44.)], 12.);
         assert_eq!(edges.0.len(), 1);
         let h = edges.0[0].hwnd;
         let b = edges.0[0].bounds;
@@ -159,10 +160,10 @@ fn offscreen_desktop_edge_lifecycle() {
                 .then_some(msg)
         };
         send(WM_MOUSEMOVE, corner);
-        edges.sync([(host.0, s, true)], 12.);
+        edges.sync([(host.0, s, true, 44.)], 12.);
         assert_eq!(edges.0[0].last, HOT);
         send(WM_MOUSELEAVE, LPARAM(0));
-        edges.sync([(host.0, s, true)], 12.);
+        edges.sync([(host.0, s, true, 44.)], 12.);
         assert_eq!(edges.0[0].last, 0);
         for (down, up, event) in [
             (WM_LBUTTONDOWN, WM_LBUTTONUP, Event::Desktop),
@@ -187,15 +188,28 @@ fn offscreen_desktop_edge_lifecycle() {
         send(WM_LBUTTONDOWN, corner);
         send(WM_LBUTTONUP, corner);
         let old = take().unwrap();
-        edges.sync([(host.0, s, false)], 12.);
+        edges.sync([(host.0, s, false, 44.)], 12.);
         assert!(edges.0.is_empty());
         assert!(!IsWindow(Some(h)).as_bool());
         assert_eq!(edges.event(&old), None);
-        edges.sync([(host.0, Screen { dpi: 3., ..s }, true)], 2.);
+        edges.sync([(host.0, Screen { dpi: 3., ..s }, true, 44.)], 2.);
         let second = edges.0[0].hwnd;
         assert_eq!(edges.0[0].bounds.width, 18);
         edges.sync([], 2.);
         assert!(!IsWindow(Some(second)).as_bool());
         assert_eq!(GetForegroundWindow(), foreground);
+    }
+}
+
+#[test]
+fn desktop_button_follows_the_chosen_height_and_bottom_inset() {
+    for dpi in [1., 1.25, 1.75, 2., 3.] {
+        for height in [27., 36., 44., 55., 66.] {
+            for gap in [0., 4., 16., 24.] {
+                let b = Bounds::new(screen(dpi), gap, height).unwrap();
+                assert_eq!(b.gap, (gap * dpi).round() as i32);
+                assert_eq!(b.height, ((height + gap) * dpi).round() as i32);
+            }
+        }
     }
 }

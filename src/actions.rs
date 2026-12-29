@@ -183,6 +183,7 @@ impl Bar {
         self.dirty(MUSIC);
     }
     pub fn settings_changed(&mut self) {
+        self.sync_sizes();
         if !self.safe && self.cfg.save(&self.data).is_err() {
             self.toast("Не удалось сохранить настройки");
         }
@@ -196,7 +197,6 @@ impl Bar {
     fn setting(&mut self, id: &str) {
         let cfg = &mut self.cfg;
         match id {
-            "s:compact" => cfg.compact = !cfg.compact,
             "s:flat" => cfg.flat = !cfg.flat,
             "s:motion" => {
                 cfg.motion = !cfg.motion;
@@ -255,6 +255,7 @@ impl Bar {
         }
         if (self.page == "spaces" && crate::workspaces::event(self, &event))
             || (self.page == "personal" && self.personal_event(&event))
+            || (self.page == "sizes" && index == N && self.sizing_event(&event))
         {
             return;
         }
@@ -403,6 +404,7 @@ impl Bar {
             "s:calc" => self.toggle("calc"),
             "s:spaces" => self.toggle("spaces"),
             "s:personal" => self.toggle("personal"),
+            "s:sizes" => self.toggle("sizes"),
             "s:gallery" => self.toggle("gallery"),
             "s:hub" => self.toggle("hub"),
             "s:controls" => self.toggle("controls"),

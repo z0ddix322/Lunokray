@@ -322,7 +322,7 @@ mod tests {
             let mut a = crate::apps::Apps::offline();
             a.demo_catalogue();
             let mut ui = Ui::new(o.offset() + 7. + a.width(), 44., WHITE);
-            views::apps(&mut ui, &mut a, None, &o);
+            views::apps(&mut ui, &mut a, None, &o, 26);
             let start = ui.hits.iter().find(|h| h.id.starts_with("a:t:")).unwrap();
             assert_eq!(start.rect.x, o.offset());
             assert!(

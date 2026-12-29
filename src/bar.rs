@@ -79,6 +79,7 @@ pub struct Bar {
     pub renderer: Renderer,
     pub data: PathBuf,
     pub cfg: Config,
+    pub sizing: crate::sizing::Editor,
     pub wall: crate::wallpaper::Controller,
     pub auto: bool,
     pub apps: Apps,
@@ -207,6 +208,7 @@ impl Bar {
             pointer_confirm: false,
             pointer_state: Default::default(),
             desktop_menu: None,
+            sizing: Default::default(),
             gallery: Default::default(),
             themes: Default::default(),
             notices: crate::notices::Center::new(safe),
@@ -286,6 +288,7 @@ impl Bar {
         };
         this.apps.set_interactive(!safe);
         this.apps.buttons = this.cfg.taskbar.buttons;
+        this.sync_sizes();
         let row = this.target_row();
         this.shown = row;
         this.motion = Motion::new(row, now);
@@ -299,7 +302,7 @@ impl Bar {
         Ok(())
     }
     pub fn expanded(&self) -> Option<usize> {
-        if self.page.is_empty() || self.page == "appmenu" {
+        if matches!(self.page, "" | "appmenu" | "sizes") {
             None
         } else {
             Some(slot(self.page))
@@ -323,7 +326,7 @@ impl Bar {
             widths: self.widths(),
             bottom: self.cfg.bottom,
             islands: self.cfg.islands,
-            compact: self.cfg.compact,
+            sizes: self.cfg.sizes,
             left: self.cfg.taskbar.left,
             flat: self.cfg.flat,
             order: self.cfg.sequence(),
@@ -335,7 +338,11 @@ impl Bar {
     pub(crate) fn target_row(&self) -> Row {
         let mut row = self.geometry().row();
         for (i, p) in row.iter_mut().enumerate() {
-            if i == APPS || self.expanded() != Some(i) || self.page == "tray" {
+            if i == APPS
+                || self.expanded() != Some(i)
+                || self.page == "tray"
+                || self.cfg.sizes.menus != 100
+            {
                 *p = p.aligned(self.screen.dpi);
             } else {
                 p.bottom = (p.bottom * self.screen.dpi).round() / self.screen.dpi;
@@ -356,7 +363,7 @@ impl Bar {
         self.redraw = true;
     }
     pub fn dirty_page(&mut self) {
-        if self.page == "appmenu" {
+        if matches!(self.page, "appmenu" | "sizes") {
             self.dirty(4);
         } else if let Some(i) = self.expanded() {
             self.dirty(i);
@@ -381,6 +388,11 @@ impl Bar {
             })
         {
             return;
+        }
+        // A newly opened window can make the row shrink to fit even
+        // without a slider change. Refresh the actual height in the editor.
+        if self.page == "sizes" {
+            self.dirty(N);
         }
         self.hide_peek();
         self.motion.calm = self.cfg.calm;
@@ -627,6 +639,9 @@ impl Bar {
             self.cancel_press();
         }
         self.page = id;
+        if id == "sizes" {
+            self.sizing.open(&self.cfg);
+        }
         let active = self.expanded();
         for i in 0..4 {
             // The last *presented* frame decides what to freeze. A busy UI thread
@@ -660,7 +675,7 @@ impl Bar {
         }
         self.repaint();
         self.reposition(
-            if was == "appmenu" || id == "appmenu" {
+            if matches!(id, "appmenu" | "sizes") || matches!(was, "appmenu" | "sizes") {
                 148
             } else {
                 MS
@@ -710,23 +725,21 @@ impl Bar {
             self.pointer.0 - width / 2.
         };
         x = x.clamp(5., sw - width - 5.);
+        let above = sh - self.strip_inset() - 7.;
         let y = if sticky {
             self.motion
                 .to
                 .iter()
                 .filter(|p| p.alpha > 0.5)
                 .map(|p| p.rect().y)
-                .fold(sh - 54., f32::min)
+                .chain(self.menu.as_ref().map(|(_, p)| p.rect().y))
+                .fold(above, f32::min)
                 - 9.
         } else {
-            (self.pointer.1 - 20.).min(sh - 55.)
+            (self.pointer.1 - 20.).min(above)
         };
         let bottom = if y < 38. {
-            if sticky {
-                sh - 58.
-            } else {
-                self.pointer.1 + 57.
-            }
+            if sticky { above } else { self.pointer.1 + 57. }
         } else {
             y
         };

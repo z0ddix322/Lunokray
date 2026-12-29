@@ -3,7 +3,7 @@
 use super::*;
 use crate::{taskbar::Buttons, ui::Rect};
 const MAX_WIDTH: f32 = 570.;
-const LABEL: f32 = 128.;
+const LABEL_SPACE: f32 = 91.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Button {
     group: usize,
@@ -81,17 +81,22 @@ impl Apps {
         if self.buttons == Buttons::Grouped {
             return None;
         }
+        let step = self.dock_size.step;
+        let label = step + LABEL_SPACE;
         let icons = self.groups.iter().filter(|g| g.windows.is_empty()).count();
         let windows = self.groups.iter().map(|g| g.windows.len()).sum::<usize>();
         if windows == 0
             || (self.buttons == Buttons::Adaptive
-                && icons as f32 * STEP + windows as f32 * LABEL > MAX_WIDTH)
+                && icons as f32 * step + windows as f32 * label > MAX_WIDTH)
         {
             return None;
         }
         let total = icons + windows;
-        let count = if total > MAX_VISIBLE {
-            MAX_VISIBLE - 1
+        // Even a button with its title elided needs a full icon cell. When
+        // the wider cells fill the row, reserve one cell for the overflow.
+        let capacity = MAX_VISIBLE.min((MAX_WIDTH / step) as usize);
+        let count = if total > capacity {
+            capacity - 1
         } else {
             total
         };
@@ -102,14 +107,14 @@ impl Apps {
                     group: index,
                     window: None,
                     x: 0.,
-                    width: STEP,
+                    width: step,
                 });
             } else {
                 items.extend((0..g.windows.len()).map(|i| Button {
                     group: index,
                     window: Some(i),
                     x: 0.,
-                    width: LABEL,
+                    width: label,
                 }));
             }
         }
@@ -119,11 +124,11 @@ impl Apps {
             .filter(|b| b.window.is_some())
             .count();
         let more = usize::from(total > count);
-        let width = (MAX_WIDTH - (count - shown + more) as f32 * STEP) / shown.max(1) as f32;
+        let width = (MAX_WIDTH - (count - shown + more) as f32 * step) / shown.max(1) as f32;
         let mut x = 0.;
         for b in items.iter_mut().take(count) {
             if b.window.is_some() {
-                b.width = width.clamp(STEP, LABEL);
+                b.width = width.clamp(step, label);
             }
             b.x = x;
             x += b.width;
@@ -134,7 +139,7 @@ impl Apps {
         Some(Line {
             items,
             count,
-            width: x + more as f32 * STEP,
+            width: x + more as f32 * step,
         })
     }
     pub(super) fn separate_width(&self) -> Option<f32> {
@@ -263,6 +268,7 @@ impl Apps {
         let Some(line) = self.line() else {
             return false;
         };
+        let size = self.dock_size;
         for b in line.items.iter().take(line.count) {
             let g = &self.groups[b.group];
             let w = b.window.map(|i| &g.windows[i]);
@@ -289,13 +295,26 @@ impl Apps {
                     },
                 );
             }
-            ui.raw_button(&b.id(&self.groups), x, 0., width, 44., 10., name);
-            self.photo(ui, &g.app, x + 5.5, 8., 26.);
-            if width > 57. {
+            let id = b.id(&self.groups);
+            ui.raw_button(&id, x, 0., width, 44., 10., name);
+            let t = if self.split_drag.is_some() {
+                0.
+            } else {
+                self.strip_motion.progress(ui, &id)
+            };
+            let center = x + size.step * 0.5;
+            self.zoom_photo(ui, &g.app, (center, 21.), size.zoom(), t);
+            // Reserve enough room for the largest hover frame, keeping the
+            // title still when the pointer enters a tightly spaced cell.
+            let mut title = (size.step - 1.).max((size.step + size.zoom().1) * 0.5 + 3.);
+            if self.badges && badge.is_some() {
+                title = title.max(size.badge_right() + 2.);
+            }
+            if width > title + 21. {
                 ui.raw_text(
-                    x + 36.,
+                    x + title,
                     0.,
-                    width - 42.,
+                    width - title - 6.,
                     42.,
                     name,
                     12.,
@@ -307,13 +326,14 @@ impl Apps {
                 && let Some(n) = badge
             {
                 let text = if n > 99 { "99+".into() } else { n.to_string() };
-                ui.rect(x + 18., 1., 19., 14., 7., 0xfffb5268);
-                ui.center(x + 18., 1., 19., 14., &text, 9., WHITE, 700);
+                let left = x + size.badge_right() - 19.;
+                ui.rect(left, 1., 19., 14., 7., 0xfffb5268);
+                ui.center(left, 1., 19., 14., &text, 9., WHITE, 700);
             }
             if w.is_some() {
                 let size = if active { 14. } else { 5. };
                 ui.rect(
-                    x + 18.5 - size * 0.5,
+                    center - size * 0.5,
                     38.5,
                     size,
                     3.,
@@ -323,9 +343,7 @@ impl Apps {
             }
         }
         if line.count < line.items.len() {
-            let x = line.width - STEP;
-            ui.button("a:more", x, 0., STEP, 44., 10., "Ещё приложения");
-            ui.icon(x, 0., STEP, 44., "\u{e712}", 19., WHITE);
+            size.more(ui, line.width - size.step);
         }
         if primary && let Some(at) = self.pin_cursor {
             Self::draw_marker(ui, line.marker(at), 0.);
@@ -403,6 +421,71 @@ mod tests {
             assert_eq!(m.items.len() + l.count, l.items.len());
         }
     }
+    #[test]
+    fn custom_cells_reserve_overflow_and_keep_labelled_targets_in_bounds() {
+        use crate::ui::Draw;
+        for (icon, gap, step) in [(18, 5, 28.), (23, 5, 28.), (26, 11, 37.), (32, 20, 52.)] {
+            for n in [1, 2, 5, 6, 8, 24] {
+                let mut a = fixture(n);
+                a.set_dock_sizes(icon, gap);
+                let l = a.line().unwrap();
+                let mut ui = Ui::new(a.width(), 44., WHITE);
+                a.strip(&mut ui, Some(Instant::now()));
+                assert!(ui.width <= MAX_WIDTH + 0.01);
+                let has_more = l.count < l.items.len();
+                assert_eq!(ui.hits.len(), l.count + usize::from(has_more));
+                let mut x = 0.;
+                for (i, h) in ui.hits.iter().enumerate() {
+                    assert!((h.rect.x - x).abs() <= 0.01);
+                    assert!(h.rect.w >= step - 0.01);
+                    if i < l.count {
+                        assert_eq!(a.pin_slot(x + 1.), l.items[i].group);
+                        assert_eq!(h.id, l.items[i].id(&a.groups));
+                    } else {
+                        assert_eq!(h.id, "a:more");
+                        assert_eq!(h.rect.w, step);
+                    }
+                    x += h.rect.w;
+                }
+                assert!((x - ui.width).abs() < 0.01);
+                let images: Vec<_> = ui
+                    .ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        Draw::Gradient(r, ..) => Some(*r),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(images.len(), l.count);
+                for (icon_box, hit) in images.iter().zip(&ui.hits) {
+                    assert_eq!(icon_box.w, f32::from(icon));
+                    assert!((icon_box.x + icon_box.w * 0.5 - hit.rect.x - step * 0.5).abs() < 0.01);
+                }
+                let mut m = Menu::default();
+                assert!(a.separate_more(&mut m));
+                assert_eq!(m.items.len() + l.count, l.items.len());
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_buttons_fit_again_after_reducing_spacing() {
+        let mut a = fixture(3);
+        a.buttons = Buttons::Adaptive;
+        a.set_dock_sizes(32, 20);
+        assert!(a.line().is_none());
+        a.set_dock_sizes(32, 5);
+        assert_eq!(a.width(), 5. * STEP + 3. * 128.);
+        let line = a.line().unwrap();
+        let b = line.items[1];
+        let id = b.id(&a.groups);
+        assert!(a.split_begin(&id, Rect::new(b.x, 0., b.width, 44.)));
+        assert!(a.drag_active());
+        a.set_dock_sizes(18, 5);
+        assert!(!a.drag_active());
+        assert_eq!(a.one_window(&id).unwrap().handle, 77);
+    }
+
     #[test]
     fn a_single_large_group_cannot_displace_a_new_shortcut_into_overflow() {
         let a = fixture(17);

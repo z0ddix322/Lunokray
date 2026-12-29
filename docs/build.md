@@ -1,4 +1,4 @@
-# Build and test Lunokray 2.8.0
+# Build and test Lunokray 2.9.0
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md) · [Privacy](privacy.md)
 
@@ -61,7 +61,7 @@ if ($run.ExitCode -ne 0) { throw "Window test failed" }
 Get-Content -LiteralPath (Join-Path $dir 'acceptance.txt') -Encoding UTF8
 ```
 
-The optional `--check-menu` switch in a review build tests the desktop listener with event interception disabled. It verifies the desktop geometry, initial render and shutdown without acting on your files.
+The private desktop test also opens the menu on a real layered window, checks right and left clicks in sequence and verifies mouse capture is released. It stops before invoking any Shell action. The optional `--check-menu` switch tests listener startup, desktop geometry, initial render and shutdown with event interception disabled.
 
 The `--check-ui` check creates temporary windows on a separate noninteractive Win32 desktop. Secondary-display scenarios require a second physical display. Sample renders cannot establish whether a browser exposes a particular player command, whether a monitor supports brightness control or whether Windows grants notification access.
 
@@ -75,7 +75,7 @@ The `--check-ui` check creates temporary windows on a separate noninteractive Wi
 | Languages, display options and pointer schemes | `src/i18n.rs`, `src/i18n/`, `src/personal.rs`, `src/pointers.rs` |
 | Workspaces and layouts | `src/workspaces.rs`, `src/workspaces/` |
 | Optional desktop menus | `src/desktop_menu.rs`, `src/desktop_menu/` |
-| Rendering, panel styles and window animation | `src/draw.rs`, `src/layout.rs`, `src/themes.rs`, `src/window_fx.rs` |
+| Rendering, sizing, panel styles and window animation | `src/draw.rs`, `src/layout.rs`, `src/sizing.rs`, `src/sizing/`, `src/themes.rs`, `src/window_fx.rs` |
 | Live wallpaper | `src/wallpaper.rs`, `src/scenery.hlsl` |
 | Audio devices, media sessions and video | `src/sound.rs`, `src/outputs.rs`, `src/video.rs`, `src/browser.rs` |
 | Calendar, reminders and notifications | `src/planner.rs`, `src/notices.rs`, `src/banner.rs` |

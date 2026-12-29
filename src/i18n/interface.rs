@@ -116,7 +116,7 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
             ("Language, pointer and desktop menu", "语言、指针和桌面菜单")
         }
         "Язык и интерфейс" => ("Language and interface", "语言和界面"),
-        "Компактная панель" => ("Compact bar", "紧凑任务栏"),
+        "Размеры и отступы" => ("Size and spacing", "大小与间距"),
         "Скруглённые капсулы" => ("Rounded blocks", "圆角胶囊"),
         "Плавные переходы" => ("Animations", "动画效果"),
         "Музыка и видео на панели" => ("Media on the bar", "在任务栏显示媒体"),

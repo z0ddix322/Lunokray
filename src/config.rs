@@ -36,6 +36,8 @@ pub struct Config {
     pub wallpaper_files: Vec<PathBuf>,
     pub wallpaper_choice: Option<usize>,
     pub auto_hide: bool,
+    pub sizes: crate::sizing::Sizes,
+    #[serde(skip_serializing)]
     pub compact: bool,
     pub flat: bool,
     pub bottom: f32,
@@ -73,6 +75,7 @@ impl Default for Config {
             wallpaper_files: vec![],
             wallpaper_choice: None,
             auto_hide: false,
+            sizes: Default::default(),
             compact: false,
             flat: false,
             bottom: 4.,
@@ -96,7 +99,16 @@ impl Config {
             cfg.accent = 0;
         }
         cfg.themes.validate();
-        cfg.bottom = cfg.bottom.clamp(2., 12.);
+        cfg.bottom = cfg.bottom.clamp(0., crate::sizing::MAX_BOTTOM as f32);
+        cfg.sizes.validate();
+        if cfg.compact {
+            // Migrate the pre-2.9 density switch once, without scaling twice.
+            if cfg.sizes == crate::sizing::Sizes::default() {
+                cfg.sizes.panel = if cfg.islands { 90 } else { 87 };
+                cfg.sizes.gap = 5;
+            }
+            cfg.compact = false;
+        }
         cfg.glass_level = cfg.glass_level.clamp(1, 3);
         cfg.wallpaper_palette = cfg.wallpaper_palette.min(3);
         cfg.wallpaper_speed = cfg.wallpaper_speed.min(2);

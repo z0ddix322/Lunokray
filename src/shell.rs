@@ -40,6 +40,8 @@ pub const SOURCES: usize = 6;
 pub const DISMISS: usize = 7;
 pub const TRAY_MENU: usize = 8;
 pub const OUTPUTS: usize = 9;
+pub const GALLERY: usize = 10;
+pub const SIZES: usize = 11;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Screen {
@@ -557,7 +559,7 @@ pub fn existing(request: usize) -> bool {
         let Ok(h) = FindWindowW(CLASS, None) else {
             return false;
         };
-        if request == LOOK || request == LAUNCH {
+        if matches!(request, LOOK | LAUNCH | GALLERY | SIZES) {
             let _ = AllowSetForegroundWindow(pid(h));
         }
         let _ = PostMessageW(Some(h), REQUEST, WPARAM(request), LPARAM(0));

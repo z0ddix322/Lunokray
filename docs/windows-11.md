@@ -1,4 +1,4 @@
-# Windows 11 taskbar behavior in Lunokray 2.8.0
+# Windows 11 taskbar behavior in Lunokray 2.9.0
 
 [Project](../README.md) · [User guide](guide.md) · [Build and test](build.md) · [Privacy](privacy.md)
 
@@ -34,8 +34,8 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | Open recent documents | **Recent files** requests the app's Windows list on demand. Some third-party Jump Lists include pinned documents or custom commands that Lunokray cannot reproduce. |
 | Show separate buttons | **Combine windows** offers **Always**, **When full** and **Never**. Separate buttons belonging to the same app move together when you reorder them. |
 | Notice app activity | Windows attention requests can highlight icons. Some mail and chat apps expose unread counts in their titles. Arbitrary overlay icons, thumbnail controls and progress bars from third-party apps are outside this support. |
-| Right-click empty space | Right-click a divider or unused space inside the bar to reach Task Manager, Windows taskbar settings and Lunokray settings. Gaps between sections pass through to the desktop. |
-| Right-click the desktop | Turn on **Desktop context menu** in **Language and interface** for supported Explorer actions. Hold **Shift** while right-clicking to open the native menu. Unsupported or ambiguous selections keep the Windows menu. |
+| Right-click empty space | Right-click a divider or unused space inside the bar to reach Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles** and **Size and spacing**. Gaps between sections pass through to the desktop. |
+| Right-click the desktop | Turn on **Desktop context menu** in **Language and interface** for the background and supported desktop items. Hold **Shift** before pressing the right button for Windows menus and right-button drags. Unsupported selections and File Explorer windows keep the Windows menu. |
 
 ## System tray, shortcuts and displays
 

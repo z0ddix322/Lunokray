@@ -2,7 +2,7 @@
 //! layered popup keeps the main surface, capsule layout and its free edges intact.
 use crate::{
     graphics::Renderer,
-    layout::{HEIGHT, Place},
+    layout::Place,
     shell::{self, Screen},
 };
 use windows::{
@@ -44,17 +44,13 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn new(screen: Screen, bottom: f32) -> Option<Self> {
+    fn new(screen: Screen, bottom: f32, height: f32) -> Option<Self> {
         let dpi = screen.dpi;
-        if !(0.75..=5.).contains(&dpi) || !bottom.is_finite() {
+        if !(0.75..=5.).contains(&dpi) || !bottom.is_finite() || !height.is_finite() {
             return None;
         }
-        let bottom = bottom.clamp(0., 14.);
-        let height = if (36.0..=70.).contains(&screen.reserved) {
-            (screen.reserved - bottom).clamp(HEIGHT * 0.82, HEIGHT)
-        } else {
-            HEIGHT
-        };
+        let bottom = bottom.clamp(0., crate::sizing::MAX_BOTTOM as f32);
+        let height = height.clamp(20., crate::layout::HEIGHT * 1.5);
         // Include the gap all the way to the corner, but paint the line
         // inside the strip. Never round a fractional width past six DIPs.
         let width = (6. * dpi).floor() as i32;
@@ -318,11 +314,15 @@ pub struct Edges(Vec<Edge>);
 impl Edges {
     /// Pass all monitor hosts on each refresh. Disabled, hidden, moving or
     /// fullscreen panels must pass false. No invisible hit zones survive.
-    pub fn sync(&mut self, hosts: impl IntoIterator<Item = (HWND, Screen, bool)>, bottom: f32) {
+    pub fn sync(
+        &mut self,
+        hosts: impl IntoIterator<Item = (HWND, Screen, bool, f32)>,
+        bottom: f32,
+    ) {
         for edge in &mut self.0 {
             edge.keep = false;
         }
-        for (host, screen, enabled) in hosts {
+        for (host, screen, enabled, height) in hosts {
             if !enabled
                 || host.is_invalid()
                 || !unsafe { IsWindowVisible(host) }.as_bool()
@@ -330,7 +330,7 @@ impl Edges {
             {
                 continue;
             }
-            let Some(bounds) = Bounds::new(screen, bottom) else {
+            let Some(bounds) = Bounds::new(screen, bottom, height) else {
                 continue;
             };
             if let Some(edge) = self

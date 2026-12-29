@@ -16,17 +16,19 @@ pub fn apps(
     a: &mut Apps,
     frame: Option<std::time::Instant>,
     opts: &crate::taskbar::Options,
+    icon: u8,
 ) {
+    let scale = icon as f32 / 26.;
     ui.button("s:launcher", 6., 4., 36., 36., 10., "Приложения  ·  Win");
     for i in 0..4 {
-        let x = 14. + (i % 2) as f32 * 10.6;
-        let y = 12. + (i / 2) as f32 * 10.6;
+        let x = 24. + ((i % 2) as f32 * 10.6 - 10.) * scale;
+        let y = 22. + ((i / 2) as f32 * 10.6 - 10.) * scale;
         let (c, b) = if i < 2 {
             (0xff98e6fe, 0xff47baff)
         } else {
             (0xff65c4ff, 0xff2788fc)
         };
-        ui.gradient(x, y, 9., 9., 2.2, c, b);
+        ui.gradient(x, y, 9. * scale, 9. * scale, 2.2 * scale, c, b);
     }
     let mut x = 42.;
     for (enabled, id, glyph, hint) in [
@@ -56,7 +58,7 @@ pub fn apps(
             continue;
         }
         ui.button(id, x, 4., 36., 36., 10., hint);
-        ui.icon(x, 3., 36., 37., glyph, 17.4, WHITE);
+        ui.icon(x, 3., 36., 37., glyph, 17.4 * scale, WHITE);
         x += 36.;
     }
     ui.rect(x + 4., 11., 1., 22., 0., 0x33ffffff);
@@ -597,13 +599,16 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
         14.,
         "Выбрать тему отдельного блока или всей панели",
     );
-    ui.text(15., 106., 210., 27., "Галерея стилей", 13.5, WHITE, 600);
+    ui.icon(9., 106., 30., 27., "\u{e790}", 15., ui.accent);
+    ui.text(44., 106., 151., 27., "Галерея стилей", 13.5, WHITE, 600);
     let label = if o.themes.overrides() > 0 {
         "Свои темы"
     } else {
         o.themes.name()
     };
-    ui.center(217., 106., 96., 27., label, 12.5, ui.accent, 500);
+    ui.center(195., 106., 96., 27., label, 12.5, ui.accent, 500);
+    ui.icon(289., 106., 25., 27., "\u{e76c}", 12., WHITE);
+    ui.rect(315., 111., 1., 17., 0.5, 0x33ffffff);
     ui.button("s:themes", 316., 105., 41., 28., 13., "Темы блоков и цвет");
     ui.icon(320., 106., 33., 27., "\u{e9e9}", 15., WHITE);
     let labels = ACCENT_NAMES;
@@ -640,7 +645,12 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     ui.icon(322., 186., 31., 36., "\u{e76c}", 13., WHITE);
     ui.rect(0., 229., 360., 275., 18., CARD);
     for (i, (id, icon, label, on)) in [
-        ("s:compact", "\u{e73f}", "Компактная панель", o.compact),
+        (
+            "s:sizes",
+            "\u{e9e9}",
+            pick("Размеры и отступы", "Size and spacing", "大小与间距"),
+            true,
+        ),
         ("s:flat", "\u{ea3a}", "Скруглённые капсулы", !o.flat),
         ("s:motion", "\u{e945}", "Плавные переходы", o.motion),
         ("s:player", "\u{e8d6}", "Музыка и видео на панели", o.music),
@@ -669,6 +679,23 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .enumerate()
     {
         let y = 231.5 + 30. * i as f32;
+        if id == "s:sizes" {
+            ui.raw_button(id, 3., y, 354., 30., 13., "");
+            ui.icon(12., y, 25., 30., icon, 15., ui.accent);
+            ui.raw_text(44., y, 212., 30., label, 13.5, WHITE, 600);
+            ui.raw_center(
+                257.,
+                y,
+                62.,
+                30.,
+                &format!("{}%", o.sizes.panel),
+                12.8,
+                ui.accent,
+                600,
+            );
+            ui.icon(322., y, 31., 30., "\u{e76c}", 13., WHITE);
+            continue;
+        }
         let tip = match id {
             "s:autohide" => "Подведите курсор к нижнему краю, чтобы показать панель",
             "s:games" => "Скрывать на экране с полноэкранным видео или игрой",

@@ -131,7 +131,7 @@ impl Bar {
         let origin = (tray.x + tray.w - 22.).clamp(width * 0.28 + 5., sw - width * 0.28 - 5.);
         let target = Place {
             x: (origin - width * 0.5).clamp(7., sw - width - 7.).round(),
-            bottom: (sh - HEIGHT_MARGIN - self.cfg.bottom).round(),
+            bottom: (sh - self.strip_inset() - 10.).round(),
             w: width,
             h: height,
             r: 21.,
@@ -171,7 +171,6 @@ impl Bar {
         true
     }
 }
-const HEIGHT_MARGIN: f32 = crate::layout::HEIGHT + 10.;
 #[cfg(test)]
 mod tests {
     use super::*;

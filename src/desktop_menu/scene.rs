@@ -9,6 +9,7 @@ use crate::{
     ui::{Rect, Ui, WHITE},
 };
 use std::mem::size_of;
+use std::sync::atomic::{AtomicU32, Ordering};
 use windows::{
     Win32::{
         Foundation::*,
@@ -18,6 +19,10 @@ use windows::{
     core::Result,
 };
 
+static CLEARANCE: AtomicU32 = AtomicU32::new(55);
+pub(crate) fn set_clearance(dip: f32) {
+    CLEARANCE.store(dip.ceil().clamp(20., 100.) as u32, Ordering::Relaxed);
+}
 const WIDTH: f32 = 320.;
 const SIDE: f32 = 242.;
 const GAP: f32 = 5.;
@@ -296,9 +301,10 @@ impl Bounds {
             let mut work = info.rcWork;
             // Keep the bottom row clear of Lunokray even when Explorer
             // reports an unreserved work area.
+            let inset = CLEARANCE.load(Ordering::Relaxed) as f32;
             work.bottom = work
                 .bottom
-                .min(info.rcMonitor.bottom - (55. * dpi).ceil() as i32);
+                .min(info.rcMonitor.bottom - (inset * dpi).ceil() as i32);
             bounds(point, work, dpi, panel)
         }
     }

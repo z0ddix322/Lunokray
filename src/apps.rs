@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 const SHELL: &str = "shell:AppsFolder\\";
 const MAX_VISIBLE: usize = 12;
+// The launcher pin strip has a fixed grid independent of the Dock.
 pub(crate) const STEP: f32 = 37.0;
 pub(crate) const GRID_PIN_X: f32 = 214.0;
 const GRID_PAGE: usize = 28;
@@ -35,6 +36,33 @@ const DIM: u32 = 0xffa5a5b0;
 const CHIP: u32 = 0xff2d2d35;
 const SURFACE: u32 = 0xff1c1c22;
 const QUERY: &str = "a:q";
+
+#[derive(Clone, Copy, PartialEq)]
+struct DockSize {
+    icon: f32,
+    step: f32,
+}
+impl DockSize {
+    fn new(icon: u8, spacing: u8) -> Self {
+        let icon = f32::from(icon.clamp(18, 32));
+        Self {
+            icon,
+            step: (icon + f32::from(spacing.clamp(5, 20))).max(28.),
+        }
+    }
+    fn zoom(self) -> (f32, f32) {
+        // Leave the bottom edge of the 44-unit row clear for running indicators.
+        (self.icon, (self.icon + 3.).min(33.))
+    }
+    fn badge_right(self) -> f32 {
+        ((self.step + self.icon) * 0.5 + 5.5).min(self.step)
+    }
+    fn more(self, ui: &mut Ui, x: f32) {
+        ui.button("a:more", x, 0., self.step, 44., 10., "Ещё приложения");
+        let size = (19. * self.icon / 26.).clamp(16., 23.);
+        ui.icon(x, 0., self.step, 44., "\u{e712}", size, WHITE);
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct App {
@@ -1233,6 +1261,7 @@ pub struct Apps {
     attention: attention::Attention,
     pub(crate) badges: bool,
     pub(crate) buttons: crate::taskbar::Buttons,
+    dock_size: DockSize,
     split_drag: Option<buttons::SplitDrag>,
     pub(crate) flash: bool,
     arrangement: reorder::Arrangement,
@@ -1355,6 +1384,7 @@ impl Apps {
             attention: Default::default(),
             badges: true,
             buttons: Default::default(),
+            dock_size: DockSize::new(26, 11),
             split_drag: None,
             flash: true,
             arrangement: reorder::Arrangement::load(&profile),
@@ -1706,7 +1736,7 @@ impl Apps {
 
     pub fn width(&self) -> f32 {
         self.separate_width()
-            .unwrap_or_else(|| self.groups.len().min(MAX_VISIBLE) as f32 * STEP)
+            .unwrap_or_else(|| self.groups.len().min(MAX_VISIBLE) as f32 * self.dock_size.step)
     }
     /// Same cached source the Dock uses. Match the exact HWND/PID, not a title.
     pub fn window_icon(&self, hwnd: isize, pid: u32) -> Option<&Image> {

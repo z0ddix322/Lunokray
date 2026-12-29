@@ -1,7 +1,7 @@
 //! Resolve the actual Shell view. All interfaces live only in the menu's STA.
 //! No path reconstruction, registry writes, shortcut simulation or file deletion.
 use super::{
-    input::{Scope, Site, modified},
+    input::{Site, modified},
     model::{Action, Background, Flyout, Selection, Sort, Target},
 };
 use crate::{i18n::tr, system};
@@ -49,9 +49,9 @@ enum Hit {
     Background,
     Selected,
 }
-fn supported(scope: Scope, hit: Hit, count: i32) -> bool {
+fn supported(hit: Hit, count: i32) -> bool {
     match hit {
-        Hit::Background => scope == Scope::Desktop && count == 0,
+        Hit::Background => count == 0,
         Hit::Selected => (1..=MAX_SELECTED as i32).contains(&count),
     }
 }
@@ -72,7 +72,9 @@ impl Resolver {
             })
         }
     }
-    fn hit(&self, site: Site) -> Option<Hit> {
+    // At this point both halves of a verified desktop click belong to us.
+    // Reproduce only the selection change that Explorer would have made.
+    fn hit(&self, site: Site, current: &impl Fn() -> bool) -> Option<Hit> {
         unsafe {
             let mut element = self.api.ElementFromPoint(site.point).ok()?;
             for _ in 0..4 {
@@ -86,6 +88,12 @@ impl Resolver {
                             UIA_SelectionItemPatternId,
                         )
                         .ok()?;
+                    if !selection.CurrentIsSelected().ok()?.as_bool() {
+                        if !current() || !site.current() || modified() {
+                            return None;
+                        }
+                        selection.Select().ok()?;
+                    }
                     return selection
                         .CurrentIsSelected()
                         .ok()?
@@ -134,26 +142,32 @@ impl Resolver {
             (bounds.left < bounds.right && bounds.top < bounds.bottom).then_some(bounds)
         }
     }
-    pub fn prepare(&mut self, site: Site) -> Option<Plan> {
+    pub fn prepare(&mut self, site: Site, current: impl Fn() -> bool) -> Option<Plan> {
         unsafe {
-            if !site.current() {
+            if !current() || !site.current() {
                 return None;
             }
-            let view = if site.scope == Scope::Desktop {
-                if self.desktop.as_ref().and_then(|v| v.GetWindow().ok()) != Some(site.view()) {
-                    self.desktop = desktop_view();
-                }
-                self.desktop.clone()?
-            } else {
-                explorer_view(site)?
-            };
+            if self.desktop.as_ref().and_then(|v| v.GetWindow().ok()) != Some(site.view()) {
+                self.desktop = desktop_view();
+            }
+            let view = self.desktop.clone()?;
             if view.GetWindow().ok()? != site.view() {
                 return None;
             }
             let folder: IFolderView2 = view.cast().ok()?;
-            let hit = self.hit(site)?;
-            let count = folder.ItemCount(SVGIO_SELECTION).ok()?;
-            if !supported(site.scope, hit, count) {
+            let hit = self.hit(site, &current)?;
+            let mut count = folder.ItemCount(SVGIO_SELECTION).ok()?;
+            if hit == Hit::Background && count > 0 {
+                let i = folder.GetSelectedItem(-1).ok()?;
+                if i < 0 || !current() || !site.current() || modified() {
+                    return None;
+                }
+                folder
+                    .SelectItem(i, (SVSI_DESELECT.0 | SVSI_DESELECTOTHERS.0) as u32)
+                    .ok()?;
+                count = folder.ItemCount(SVGIO_SELECTION).ok()?;
+            }
+            if !current() || !supported(hit, count) {
                 return None;
             }
             let (target, selection) = if hit == Hit::Background {
@@ -226,17 +240,6 @@ fn desktop_view() -> Option<IShellView> {
         active_view(disp)
     }
 }
-fn explorer_view(site: Site) -> Option<IShellView> {
-    unsafe {
-        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
-        // GetWindow must match this very DefView, not just another tab
-        // inside the same top-level Explorer frame.
-        (0..windows.Count().ok()?.min(32))
-            .filter_map(|i| windows.Item(&VARIANT::from(i)).ok().and_then(active_view))
-            .find(|view| view.GetWindow().ok() == Some(site.view()))
-    }
-}
-
 fn property(sort: Sort) -> Option<PROPERTYKEY> {
     let name = match sort {
         Sort::Name => w!("System.ItemNameDisplay"),
@@ -307,10 +310,12 @@ impl Plan {
         {
             return;
         }
-        if action == Action::Native
-            || (self.invoke(parent, action).is_none() && self.still_selected())
-        {
+        if action == Action::Native {
             self.site.native();
+        } else {
+            // A started command or a failed provider must never open the
+            // Shell menu on the next left click. Native is an explicit action.
+            let _ = self.invoke(parent, action);
         }
     }
     fn invoke(&self, parent: HWND, action: Action) -> Option<()> {
@@ -404,7 +409,7 @@ impl Plan {
         }
     }
     fn new_item(&self, folder: bool) -> Option<()> {
-        if self.site.scope != Scope::Desktop || self.selection.is_some() {
+        if self.selection.is_some() || !matches!(self.target, Target::Background(_)) {
             return None;
         }
         unsafe {
@@ -436,12 +441,11 @@ impl Plan {
 mod tests {
     use super::*;
     #[test]
-    fn ambiguous_hits_and_non_desktop_background_stay_native() {
-        assert!(!supported(Scope::Desktop, Hit::Selected, 0));
-        assert!(!supported(Scope::Desktop, Hit::Background, 1));
-        assert!(!supported(Scope::Explorer, Hit::Background, 0));
-        assert!(!supported(Scope::Explorer, Hit::Selected, 33));
-        assert!(supported(Scope::Desktop, Hit::Background, 0));
-        assert!(supported(Scope::Explorer, Hit::Selected, 2));
+    fn ambiguous_or_stale_desktop_selections_never_offer_file_actions() {
+        assert!(!supported(Hit::Selected, 0));
+        assert!(!supported(Hit::Background, 1));
+        assert!(!supported(Hit::Selected, 33));
+        assert!(supported(Hit::Background, 0));
+        assert!(supported(Hit::Selected, 2));
     }
 }

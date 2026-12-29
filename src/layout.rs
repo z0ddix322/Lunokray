@@ -1,4 +1,4 @@
-use crate::ui::Rect;
+use crate::{sizing::Sizes, ui::Rect};
 use std::time::{Duration, Instant};
 pub const N: usize = 4;
 pub const APPS: usize = 0;
@@ -15,8 +15,8 @@ pub fn slot(page: &str) -> usize {
         "clock" | "calendar" => DATE,
         "pip" => MUSIC,
         "controls" | "quick_power" | "links" | "themes" | "notices" | "notices_access" | "look"
-        | "gallery" | "spaces" | "personal" | "hotkeys" | "outputs" | "tray" | "style"
-        | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
+        | "gallery" | "sizes" | "spaces" | "personal" | "hotkeys" | "outputs" | "tray"
+        | "style" | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
         _ => APPS,
     }
 }
@@ -38,6 +38,7 @@ pub fn body(page: &str) -> (f32, f32) {
         "quick_power" => (350., 425.),
         "links" => (350., 386.),
         "look" => (360., 560.),
+        "sizes" => crate::sizing::BODY,
         "taskbar" => (384., 552.),
         "system_tools" => (384., 486.),
         "style" => (392., 533.),
@@ -100,7 +101,7 @@ pub struct Geometry {
     pub widths: [f32; 4],
     pub bottom: f32,
     pub islands: bool,
-    pub compact: bool,
+    pub sizes: Sizes,
     pub flat: bool,
     pub order: [usize; 4],
     pub music: bool,
@@ -112,16 +113,9 @@ impl Geometry {
         let (width, height) = self.screen;
         let mut out = [Place::default(); 4];
         let active = self.active.map(|a| a.0);
-        let mut s: f32 = match (self.islands, self.compact) {
-            (true, true) => 0.75,
-            (true, false) => 0.83,
-            (false, true) => 0.87,
-            (false, false) => 1.,
-        };
-        if self.reserve >= 36. && self.reserve <= 70. {
-            s = s.min(((self.reserve - self.bottom) / HEIGHT).max(0.82));
-        }
-        let gap = if self.compact { 5. } else { 7. };
+        let mut s = self.sizes.scale(self.islands, self.reserve);
+        let space = (width - 22.).max(1.);
+        let gap = (self.sizes.gap as f32).min(space * 0.04);
         let shown = |i: usize| i != MUSIC || self.music || active == Some(i);
         let n = self.order.iter().filter(|&&i| shown(i)).count();
         let gaps = gap * (n - 1) as f32;
@@ -136,18 +130,22 @@ impl Geometry {
         } else {
             (0., 0.)
         };
-        let space = (width - 22.).max(60.);
         let z = if pw > 0. {
-            1.0_f32
+            self.sizes
+                .menu_scale()
                 .min(space / pw)
-                .min((height - 18. - self.bottom) / ph)
+                .min((height - 18. - self.bottom).max(1.) / ph)
         } else {
             1.0
         };
         let fits = need * s + gaps + pw * z <= space;
         let single = !fits && active.is_some() && (space - gaps - pw * z) < need * 0.73;
-        if !fits && !single {
-            s = s.min(((space - gaps - pw * z) / need.max(1.)).max(0.3));
+        if single {
+            // Keep the disappearing blocks on-screen throughout the transition.
+            let idle: f32 = self.widths.iter().sum();
+            s = s.min((space - gaps) / idle.max(1.));
+        } else if !fits {
+            s = s.min((space - gaps - pw * z).max(1.) / need.max(1.));
         }
         let total = if single {
             pw * z
@@ -257,7 +255,7 @@ mod tests {
             widths: [464., 254., 165., 118.],
             bottom: 4.,
             islands: false,
-            compact: false,
+            sizes: Sizes::default(),
             flat: false,
             order: [0, 1, 2, 3],
             music: true,

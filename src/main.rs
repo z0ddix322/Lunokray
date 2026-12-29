@@ -41,6 +41,7 @@ mod quick;
 mod routing;
 mod scenery;
 mod shell;
+mod sizing;
 mod sound;
 mod stats;
 mod style;
@@ -283,6 +284,8 @@ fn message(bar: &mut Bar, m: &MSG) -> bool {
             shell::EXIT => bar.running = false,
             shell::LAUNCH => bar.switch("launcher"),
             shell::LOOK => bar.switch("look"),
+            shell::GALLERY => bar.switch("gallery"),
+            shell::SIZES => bar.switch("sizes"),
             shell::STATUS => bar.health(),
             shell::PLAYER => bar.switch("music"),
             shell::SOURCES => bar.switch("pip"),
@@ -519,8 +522,11 @@ fn run(args: &[OsString]) -> Result<()> {
             shell::recover();
             return Ok(());
         }
-        "--status" | "--player" | "--sources" | "--dismiss" | "--tray-menu" | "--outputs" => {
+        "--status" | "--player" | "--sources" | "--dismiss" | "--tray-menu" | "--outputs"
+        | "--gallery" | "--sizes" => {
             shell::existing(match mode {
+                "--gallery" => shell::GALLERY,
+                "--sizes" => shell::SIZES,
                 "--player" => shell::PLAYER,
                 "--sources" => shell::SOURCES,
                 "--tray-menu" => shell::TRAY_MENU,

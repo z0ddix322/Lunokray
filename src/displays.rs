@@ -407,12 +407,20 @@ impl Displays {
                     && v.presented == 0.
             };
             self.edges.sync(
-                std::iter::once((bar.hwnd, bar.screen, enabled(bar.visible, &bar.visibility)))
-                    .chain(
-                        self.others
-                            .iter()
-                            .map(|v| (v.h, v.screen, enabled(v.visible, &v.visibility))),
-                    ),
+                std::iter::once((
+                    bar.hwnd,
+                    bar.screen,
+                    enabled(bar.visible, &bar.visibility),
+                    bar.cfg.strip_height(bar.screen.reserved),
+                ))
+                .chain(self.others.iter().map(|v| {
+                    (
+                        v.h,
+                        v.screen,
+                        enabled(v.visible, &v.visibility),
+                        v.row[APPS].h,
+                    )
+                })),
                 bar.cfg.bottom,
             );
         }
@@ -432,7 +440,7 @@ impl Displays {
                             bar.close(false);
                         }
                         let (w, h) = bar.screen.logical();
-                        bar.menu_anchor = (w - 8., h - 44.);
+                        bar.menu_anchor = (w - 8., h - bar.strip_inset());
                         crate::contextual::menu(bar, APPS, "");
                     }
                 }

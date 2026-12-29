@@ -242,9 +242,13 @@ fn fixture_dock_click(bar: &mut Bar) {
         .target(x as f32 / scale, y as f32 / scale)
         .expect("fixture bounds");
     assert!(hit.id.starts_with("a:t:"));
-    bar.apps
-        .window_fx
-        .anchor(bar.hwnd, bar.screen, hit.bounds, bar.cfg.calm);
+    bar.apps.window_fx.anchor(
+        bar.hwnd,
+        bar.screen,
+        hit.bounds,
+        bar.cfg.calm,
+        bar.cfg.sizes,
+    );
     click(bar, false);
 }
 fn exercise_frames(bar: &mut Bar, finish: bool) -> usize {
@@ -1203,6 +1207,10 @@ fn exercise(desktop: &str) {
     finish(fixture);
     routed_icon_drag(&mut bar);
     drop(bar);
+    crate::desktop_menu::check_private_popup();
+    log(
+        "Private desktop menu: right, left, shadow, middle and repeated left clicks released capture. No Shell actions invoked.",
+    );
     if let Some(dir) = std::env::var_os("ORBITA_WALL_FIXTURE") {
         let setup = crate::wallpaper::check_private_layers(std::path::Path::new(&dir));
         log(&format!(

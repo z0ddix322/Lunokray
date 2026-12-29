@@ -68,6 +68,8 @@ pub(super) struct Popup {
     renderer: Renderer,
     hot: Option<Action>,
     pressed: Option<Action>,
+    dismiss_on_up: Option<u32>,
+    foreground: HWND,
     pending: Option<(Instant, Option<Flyout>)>,
     animate: bool,
     started: Option<Instant>,
@@ -102,6 +104,8 @@ impl Popup {
             renderer,
             hot: None,
             pressed: None,
+            dismiss_on_up: None,
+            foreground: HWND::default(),
             pending: None,
             animate: motion(),
             started: None,
@@ -125,6 +129,9 @@ impl Popup {
         Some(sample.recycle())
     }
     pub fn show(&mut self, hwnd: HWND) -> bool {
+        // A claimed click never focused Explorer. Windows may keep the
+        // previous foreground app even when this topmost popup is visible.
+        self.foreground = unsafe { GetForegroundWindow() };
         self.started = self.animate.then(Instant::now);
         if !self.frame(hwnd, true) {
             return false;
@@ -379,6 +386,9 @@ impl Popup {
                 self.hover(None);
             }
             WM_LBUTTONDOWN => {
+                if self.dismiss_on_up.is_some() {
+                    return None;
+                }
                 self.pending = None;
                 self.started = None;
                 self.unfolded = None;
@@ -395,10 +405,18 @@ impl Popup {
                         .as_ref()
                         .is_some_and(|(_, p)| p.bounds.contains(point.0, point.1))
                 {
-                    return Some(Decision::Close);
+                    // This is the shadow of our own layered window. Keep
+                    // its matching release here instead of exposing Explorer.
+                    self.dismiss_on_up = Some(WM_LBUTTONUP);
+                    unsafe {
+                        let _ = SetCapture(hwnd);
+                    }
                 }
             }
             WM_LBUTTONUP => {
+                if let Some(expected) = self.dismiss_on_up {
+                    return (expected == WM_LBUTTONUP).then_some(Decision::Close);
+                }
                 let captured = unsafe { GetCapture() } == hwnd;
                 if captured {
                     unsafe {
@@ -413,7 +431,23 @@ impl Popup {
                     return self.commit(a, false);
                 }
             }
-            WM_RBUTTONDOWN | WM_MBUTTONDOWN => return Some(Decision::Close),
+            // The input listener consumes a physical second right click
+            // as a pair. Locally delivered clicks also wait for their up.
+            WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                self.pending = None;
+                self.pressed = None;
+                self.dismiss_on_up = Some(if msg.message == WM_RBUTTONDOWN {
+                    WM_RBUTTONUP
+                } else {
+                    WM_MBUTTONUP
+                });
+                unsafe {
+                    let _ = SetCapture(hwnd);
+                }
+            }
+            WM_RBUTTONUP | WM_MBUTTONUP if self.dismiss_on_up == Some(msg.message) => {
+                return Some(Decision::Close);
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let key = VIRTUAL_KEY(msg.wParam.0 as u16);
                 if msg.lParam.0 & (1 << 30) == 0
@@ -425,7 +459,8 @@ impl Popup {
             WM_TIMER if msg.wParam.0 == FRAME => {
                 let foreground = unsafe { GetForegroundWindow() };
                 if foreground != hwnd
-                    && (foreground != source || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as _) } < 0)
+                    && ((foreground != source && foreground != self.foreground)
+                        || unsafe { GetAsyncKeyState(VK_ESCAPE.0 as _) } < 0)
                 {
                     return Some(Decision::Close);
                 }
@@ -441,6 +476,81 @@ impl Popup {
             return true;
         }
         self.frame(msg.hwnd, false)
+    }
+}
+
+/// Run on the private acceptance desktop. Exercise a real layered HWND,
+/// capture and release. Stop at the decision boundary, before any Shell verbs.
+#[cfg(feature = "review")]
+pub(crate) fn check_private_popup() {
+    use super::{Host, model::Selection};
+    assert!(crate::shell::tray().is_none());
+    let screen = crate::shell::Screen::primary();
+    let host = Host::new().expect("private desktop menu");
+    let hwnd = host.0;
+    let center = POINT {
+        x: screen.left + screen.width / 2,
+        y: screen.top + screen.height / 2,
+    };
+    let mut spare = None;
+    for (down, up, shadow, item) in [
+        (WM_RBUTTONDOWN, WM_RBUTTONUP, false, false),
+        (WM_LBUTTONDOWN, WM_LBUTTONUP, false, false),
+        (WM_LBUTTONDOWN, WM_LBUTTONUP, true, false),
+        (WM_MBUTTONDOWN, WM_MBUTTONUP, false, true),
+        (WM_LBUTTONDOWN, WM_LBUTTONUP, false, true),
+        (WM_LBUTTONDOWN, WM_LBUTTONUP, false, false),
+    ] {
+        let (target, action) = if item {
+            (
+                Target::Selected(Selection {
+                    count: 1,
+                    copy: true,
+                    ..Selection::default()
+                }),
+                Action::Copy,
+            )
+        } else {
+            (Target::Background(Default::default()), Action::Settings)
+        };
+        let mut menu = Popup::prepare(target, center, &mut spare).expect("popup layout");
+        let panel = &menu.root;
+        let r = panel
+            .buttons
+            .iter()
+            .find(|b| b.row.action == action)
+            .unwrap()
+            .rect;
+        let px = |value: f32| (value * menu.layout.dpi).round() as isize;
+        let point = if shadow {
+            0
+        } else {
+            px(panel.bounds.x + r.x + r.w * 0.5) | (px(panel.bounds.y + r.y + r.h * 0.5) << 16)
+        };
+        let event = |message| MSG {
+            hwnd,
+            message,
+            lParam: LPARAM(point),
+            ..Default::default()
+        };
+        assert!(menu.show(hwnd));
+        assert_eq!(menu.handle(&event(down), hwnd), None);
+        assert_eq!(unsafe { GetCapture() }, hwnd);
+        assert!(menu.refresh(&event(down)));
+        let expected = if down == WM_LBUTTONDOWN && !shadow {
+            Decision::Invoke(None, action)
+        } else {
+            if down == WM_RBUTTONDOWN {
+                assert_eq!(menu.handle(&event(WM_LBUTTONDOWN), hwnd), None);
+                assert_eq!(menu.handle(&event(WM_LBUTTONUP), hwnd), None);
+            }
+            Decision::Close
+        };
+        assert_eq!(menu.handle(&event(up), hwnd), Some(expected));
+        Popup::hide(hwnd);
+        assert!(unsafe { GetCapture() }.is_invalid());
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        spare = Some(menu.recycle());
     }
 }
 
