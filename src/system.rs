@@ -154,35 +154,58 @@ fn pick(video_only: bool, wallpaper: bool) -> Option<Vec<PathBuf>> {
         let dlg: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let video = COMDLG_FILTERSPEC {
-            pszName: w!("Видео"),
+            pszName: crate::i18n::pick(w!("Видео"), w!("Video"), w!("视频")),
             pszSpec: w!(
                 "*.mp4;*.m4v;*.wmv;*.mkv;*.webm;*.mov;*.avi;*.mpg;*.mpeg;*.ts;*.mts;*.m2ts;*.3gp;*.3g2;*.asf"
             ),
         };
         let all = COMDLG_FILTERSPEC {
-            pszName: w!("Музыка и видео"),
+            pszName: crate::i18n::pick(
+                w!("Музыка и видео"),
+                w!("Music and video"),
+                w!("音乐和视频"),
+            ),
             pszSpec: w!(
                 "*.mp3;*.wav;*.m4a;*.ogg;*.flac;*.aac;*.wma;*.opus;*.mp4;*.m4v;*.wmv;*.mkv;*.webm;*.mov;*.avi;*.mpg;*.mpeg;*.ts;*.mts;*.m2ts;*.3gp;*.3g2;*.asf"
             ),
         };
         if wallpaper {
-            dlg.SetTitle(w!("Добавить свои обои")).ok()?;
+            dlg.SetTitle(crate::i18n::pick(
+                w!("Добавить свои обои"),
+                w!("Add wallpaper"),
+                w!("添加壁纸"),
+            ))
+            .ok()?;
             let images = COMDLG_FILTERSPEC {
-                pszName: w!("Изображения"),
+                pszName: crate::i18n::pick(w!("Изображения"), w!("Images"), w!("图片")),
                 pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff"),
             };
             let both = COMDLG_FILTERSPEC {
-                pszName: w!("Видео и изображения"),
+                pszName: crate::i18n::pick(
+                    w!("Видео и изображения"),
+                    w!("Videos and images"),
+                    w!("视频和图片"),
+                ),
                 pszSpec: w!(
                     "*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.mp4;*.m4v;*.wmv;*.mkv;*.webm;*.mov;*.avi;*.mpg;*.mpeg;*.ts;*.mts;*.m2ts;*.3gp;*.3g2;*.asf"
                 ),
             };
             dlg.SetFileTypes(&[both, video, images]).ok()?;
         } else if video_only {
-            dlg.SetTitle(w!("Выберите видео")).ok()?;
+            dlg.SetTitle(crate::i18n::pick(
+                w!("Выберите видео"),
+                w!("Choose a video"),
+                w!("选择视频"),
+            ))
+            .ok()?;
             dlg.SetFileTypes(&[video]).ok()?;
         } else {
-            dlg.SetTitle(w!("Открыть музыку или видео")).ok()?;
+            dlg.SetTitle(crate::i18n::pick(
+                w!("Открыть музыку или видео"),
+                w!("Open music or video"),
+                w!("打开音乐或视频"),
+            ))
+            .ok()?;
             dlg.SetFileTypes(&[all, video]).ok()?;
         }
         let mut flags =

@@ -37,7 +37,12 @@ impl Panel {
     pub(super) fn demo(&mut self, visible: bool) {
         self.visible = visible;
         self.source = "Демо";
-        self.lines = lrc::parse(DEMO).unwrap_or_default();
+        let demo = crate::i18n::pick(
+            DEMO,
+            "[01:22.0]Traffic lights fade in the distance\n[01:27.6]The city wakes across the river\n[01:32.0]We drive toward the dawn\n[01:36.4]Lights flicker in the windows\n[01:41.2]Morning draws near",
+            "[01:22.0]远处的红绿灯渐渐熄灭\n[01:27.6]河对岸的城市醒来\n[01:32.0]我们驶向黎明\n[01:36.4]窗前的灯火轻轻摇曳\n[01:41.2]清晨渐渐临近",
+        );
+        self.lines = lrc::parse(demo).unwrap_or_default();
     }
 
     pub(super) fn choosing_file(&self) -> bool {
@@ -355,19 +360,24 @@ impl Panel {
             if active {
                 let (first, rest) = split_line(text);
                 let top = if rest.is_empty() { y + 13. } else { y + 1. };
-                ui.text(17., top, 314., 25., first, 17.5, ui.accent, 600);
+                ui.raw_text(17., top, 314., 25., first, 17.5, ui.accent, 600);
                 if !rest.is_empty() {
-                    ui.text(17., top + 24., 314., 25., rest, 17.5, ui.accent, 600);
+                    ui.raw_text(17., top + 24., 314., 25., rest, 17.5, ui.accent, 600);
                 }
             } else {
-                ui.text(17., y, 314., h, text, 14., opacity, 400);
+                ui.raw_text(17., y, 314., h, text, 14., opacity, 400);
             }
         }
     }
 }
 
 fn split_line(text: &str) -> (&str, &str) {
-    let Some((mid, _)) = text.char_indices().nth(31) else {
+    // Double-width CJK characters use almost twice as much space as Latin text.
+    let mut width = 0;
+    let Some((mid, _)) = text.char_indices().find(|&(_, c)| {
+        width += if matches!(c as u32, 0x2e80..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0xff01..=0xff60 | 0x20000..=0x3ffff) { 2 } else { 1 };
+        width > 31
+    }) else {
         return (text, "");
     };
     let pos = text[..mid]
@@ -400,6 +410,15 @@ mod tests {
         let mut ui = Ui::new(348., 494., 0xffeeaabb);
         panel.draw(&mut ui, track, false, now);
         ui
+    }
+
+    #[test]
+    fn chinese_lines_split_at_a_complete_character_and_keep_both_halves() {
+        let line = "河对岸的城市醒来窗前的灯火轻轻摇曳清晨渐渐临近";
+        let (first, rest) = split_line(line);
+        assert!(first.chars().count() <= 15 && !rest.is_empty());
+        assert_eq!(format!("{first}{rest}"), line);
+        assert_eq!(split_line("听见清晨"), ("听见清晨", ""));
     }
 
     #[test]

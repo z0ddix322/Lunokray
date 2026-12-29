@@ -10,6 +10,8 @@ mod pins;
 mod recent;
 mod reorder;
 mod shortcuts;
+#[path = "workspaces/catalog.rs"]
+pub(crate) mod workspace_catalog;
 use crate::ui::{Cmd, Event, GREY, Image, Kind, Ui, WHITE};
 use context::{FileCommand, WindowCommand};
 pub(crate) use labels::window_labels;
@@ -204,7 +206,7 @@ fn executable_alias(exe: &str, candidate: &str) -> bool {
     a == b || (system(&a) && system(&b))
 }
 fn friendly(s: &str) -> String {
-    match s.to_lowercase().as_str() {
+    let known = match s.to_lowercase().as_str() {
         "explorer" | "windows explorer" | "file explorer" => "Проводник",
         "applicationframehost" => "Приложение Windows",
         "chrome" | "chrome_proxy" => "Google Chrome",
@@ -236,9 +238,9 @@ fn friendly(s: &str) -> String {
         "utorrent" => "µTorrent",
         "steam" | "steamwebhelper" => "Steam",
         "" => "Окно",
-        _ => s,
-    }
-    .into()
+        _ => return s.to_owned(),
+    };
+    crate::i18n::tr(known).to_owned()
 }
 
 pub(crate) use os::bitmap as shell_bitmap;
@@ -1475,7 +1477,11 @@ impl Apps {
                 .iter()
                 .any(|g| !g.app.model.contains('!') && g.app.name == a.name)
         {
-            format!("{} · Store", a.name)
+            format!(
+                "{} · {}",
+                a.name,
+                crate::i18n::pick("Store", "Store", "商店")
+            )
         } else {
             a.name.clone()
         }
@@ -1484,7 +1490,7 @@ impl Apps {
     fn identify(&self, w: &Window) -> App {
         if w.model == "Orbita.Video" {
             return App::new(
-                "Видео · Лунокрай".into(),
+                crate::i18n::tr("Видео · Лунокрай").into(),
                 String::new(),
                 w.exe.clone(),
                 w.model.clone(),
@@ -1509,7 +1515,7 @@ impl Apps {
             return App::executable(&w.exe);
         }
         App::new(
-            "Приложение Windows".into(),
+            crate::i18n::tr("Приложение Windows").into(),
             String::new(),
             String::new(),
             format!("pid-{}", w.pid),
@@ -1849,15 +1855,23 @@ impl Apps {
                 -100,
                 Entry::new(
                     answer.clone(),
-                    "Вычисление",
+                    crate::i18n::tr("Вычисление"),
                     "\u{e8ef}",
                     None,
                     Action::Copy(answer),
                 ),
             ));
         }
-        let mut add = |entry: Entry, priority: i32, alias: &str| {
+        let mut add = |mut entry: Entry, priority: i32, alias: &str| {
             let mut r = rank(&entry.label, &q, &alt);
+            // Index built-in tools in all supported languages. Window titles
+            // and user-provided shortcuts must never go through the dictionary.
+            if matches!(entry.action, Action::Open(_) | Action::Folder(_))
+                && let Some((en, zh)) = crate::i18n::apps::search_names(&entry.label)
+            {
+                r = r.min(rank(en, &q, &alt)).min(rank(zh, &q, &alt));
+                entry.label = crate::i18n::tr(&entry.label).to_owned();
+            }
             if !alias.is_empty() {
                 r = r.min(rank(alias, &q, &alt) + 1);
             }
@@ -1868,11 +1882,17 @@ impl Apps {
         for a in &self.library {
             let exe = stem(&a.exe).to_lowercase();
             let alias = match exe.as_str() {
-                "chrome" => "chrome хром гугл",
-                "msedge" => "msedge эдж",
-                "telegram" => "telegram телеграм",
+                "chrome" => "chrome хром гугл google 谷歌浏览器 谷歌",
+                "msedge" => "msedge edge эдж 微软浏览器",
+                "telegram" => "telegram телеграм 电报",
                 "discord" => "discord дискорд",
-                "explorer" => "explorer файлы",
+                "explorer" => "explorer file explorer проводник файлы 文件资源管理器 文件",
+                "notepad" => "notepad блокнот 记事本",
+                "mspaint" => "mspaint paint рисование 画图",
+                "snippingtool" => "snippingtool snipping tool ножницы 截图工具",
+                "taskmgr" => "taskmgr task manager диспетчер задач 任务管理器",
+                "cmd" => "cmd command prompt командная строка 命令提示符",
+                "windowsterminal" => "windowsterminal terminal терминал 终端",
                 _ => &exe,
             };
             let (info, priority) = if self.pinned(a) {
@@ -1883,7 +1903,13 @@ impl Apps {
                 ("Приложение", 4)
             };
             add(
-                Entry::new(self.label(a), info, "", Some(a), Action::Launch),
+                Entry::new(
+                    self.label(a),
+                    crate::i18n::tr(info),
+                    "",
+                    Some(a),
+                    Action::Launch,
+                ),
                 priority,
                 alias,
             );
@@ -1893,7 +1919,11 @@ impl Apps {
             add(
                 Entry::new(
                     &w.title,
-                    format!("{} · окно", app.name),
+                    format!(
+                        "{} · {}",
+                        app.name,
+                        crate::i18n::pick("окно", "window", "窗口")
+                    ),
                     "",
                     Some(&app),
                     Action::Activate(w.clone()),
@@ -1903,39 +1933,84 @@ impl Apps {
             );
         }
         for (name, glyph, id, alias) in [
-            ("Калькулятор", "\u{e8ef}", "calc", "посчитать calc"),
-            ("Заметки", "\u{e70b}", "notes", "notes текст"),
-            ("Календарь", "\u{e787}", "calendar", "calendar дата"),
-            ("Таймер", "\u{e916}", "clock", "часы время timer"),
-            ("Музыка", "\u{e8d6}", "music", "media плеер"),
-            ("Все окна", "\u{e7f4}", "windows", "переключить окна"),
+            (
+                "Калькулятор",
+                "\u{e8ef}",
+                "calc",
+                "посчитать calc calculate 计算",
+            ),
+            ("Заметки", "\u{e70b}", "notes", "notes текст text 笔记 文本"),
+            (
+                "Календарь",
+                "\u{e787}",
+                "calendar",
+                "calendar дата date 日期",
+            ),
+            (
+                "Таймер",
+                "\u{e916}",
+                "clock",
+                "часы время timer clock time 时钟 时间",
+            ),
+            (
+                "Музыка",
+                "\u{e8d6}",
+                "music",
+                "media плеер player 媒体 播放器",
+            ),
+            (
+                "Все окна",
+                "\u{e7f4}",
+                "windows",
+                "переключить окна switch windows 切换窗口",
+            ),
             (
                 "Быстрые настройки",
                 "\u{e713}",
                 "controls",
-                "звук сеть громкость",
+                "звук сеть громкость sound network volume 声音 网络 音量",
             ),
             (
                 "Вид панели",
                 "\u{e790}",
                 "look",
-                "параметры лунокрая цвет тема",
+                "параметры лунокрая цвет тема lunokray color theme 颜色 主题",
             ),
         ] {
             add(
-                Entry::new(name, "Лунокрай", glyph, None, Action::Open(id)),
+                Entry::new(
+                    name,
+                    crate::i18n::tr("Лунокрай"),
+                    glyph,
+                    None,
+                    Action::Open(id),
+                ),
                 1,
                 alias,
             );
         }
         for (name, path, alias) in [
-            ("Загрузки", "shell:Downloads", "downloads скачать"),
+            (
+                "Загрузки",
+                "shell:Downloads",
+                "downloads скачать download 下载",
+            ),
             ("Документы", "shell:Personal", "documents"),
             ("Рабочий стол", "shell:Desktop", "desktop"),
-            ("Изображения", "shell:My Pictures", "pictures фото"),
+            (
+                "Изображения",
+                "shell:My Pictures",
+                "pictures фото photos 照片",
+            ),
         ] {
             add(
-                Entry::new(name, "Папка", "\u{e8b7}", None, Action::Folder(path)),
+                Entry::new(
+                    name,
+                    crate::i18n::tr("Папка"),
+                    "\u{e8b7}",
+                    None,
+                    Action::Folder(path),
+                ),
                 2,
                 alias,
             );
@@ -1943,13 +2018,13 @@ impl Apps {
         add(
             Entry::new(
                 "Параметры Windows",
-                "Система",
+                crate::i18n::tr("Система"),
                 "\u{e713}",
                 None,
                 Action::Folder("ms-settings:"),
             ),
             2,
-            "settings настройки",
+            "настройки settings windows 设置 系统设置",
         );
         matches.sort_by_key(|(score, _)| *score);
         matches.into_iter().take(120).map(|(_, e)| e).collect()
@@ -1991,17 +2066,21 @@ impl Apps {
         ui.center(648.0, 6.0, 40.0, 33.0, "Esc", 11.5, WHITE, 400);
         let y = if compact { 263.0 } else { 52.0 };
         let caption = if windows {
-            format!("Открытые окна · {}", self.tasks.len())
+            format!(
+                "{} · {}",
+                crate::i18n::tr("Открытые окна"),
+                self.tasks.len()
+            )
         } else if compact {
             match self.results.len() {
                 0 => "Поиск".into(),
-                1 => format!("Enter   {}", self.results[0].name()),
+                1 => format!("Enter   {}", crate::i18n::tr(self.results[0].name())),
                 _ => "↑  ↓   Выбор      Enter   Открыть".into(),
             }
         } else if self.searching() {
-            format!("Найдено · {}", self.results.len())
+            format!("{} · {}", crate::i18n::tr("Найдено"), self.results.len())
         } else {
-            format!("Приложения · {}", self.library.len())
+            format!("{} · {}", crate::i18n::tr("Приложения"), self.library.len())
         };
         ui.text(
             12.0,
@@ -2239,10 +2318,10 @@ impl Apps {
                 if selected { 0xff292933 } else { SURFACE },
             );
             let id = format!("a:w:{}", w.handle as usize);
-            ui.button(&id, x + 1.0, y + 1.0, width - 2.0, 75.0, 14.0, &w.title);
+            ui.raw_button(&id, x + 1.0, y + 1.0, width - 2.0, 75.0, 14.0, &w.title);
             let a = self.identify(w);
             self.photo(ui, &a, x + 15.0, y + 13.0, 27.0);
-            ui.text(
+            ui.raw_text(
                 x + 51.0,
                 y + 7.0,
                 width - 92.0,
@@ -2252,7 +2331,7 @@ impl Apps {
                 WHITE,
                 600,
             );
-            ui.text(
+            ui.raw_text(
                 x + 16.0,
                 y + 45.0,
                 width - 32.0,
@@ -2292,7 +2371,7 @@ impl Apps {
             if i == self.selected {
                 ui.rect(0.0, y, 438.0, 38.0, 12.0, CHIP);
             }
-            ui.button(
+            ui.raw_button(
                 &id,
                 0.0,
                 y,
@@ -2310,8 +2389,8 @@ impl Apps {
             } else {
                 ui.icon(1.0, y, 41.0, 38.0, entry.icon, 17.0, WHITE);
             }
-            ui.text(46.0, y, 263.0, 38.0, &entry.label, 14.0, WHITE, 400);
-            ui.center(315.0, y, 118.0, 38.0, &entry.info, 11.5, DIM, 400);
+            ui.raw_text(46.0, y, 263.0, 38.0, &entry.label, 14.0, WHITE, 400);
+            ui.raw_center(315.0, y, 118.0, 38.0, &entry.info, 11.5, DIM, 400);
         }
         if let Some(e) = self.results.get(self.selected) {
             let x = 449.0;
@@ -2335,7 +2414,7 @@ impl Apps {
                     WHITE,
                 );
             }
-            ui.center(
+            ui.raw_center(
                 x + 13.0,
                 top + side + 3.0,
                 217.0,
@@ -2345,7 +2424,7 @@ impl Apps {
                 WHITE,
                 600,
             );
-            ui.center(
+            ui.raw_center(
                 x + 13.0,
                 top + side + 28.0,
                 217.0,
@@ -2411,7 +2490,7 @@ impl Apps {
 
     fn overflow(&mut self) -> Vec<Cmd> {
         let mut menu = Menu {
-            name: "Ещё приложения".into(),
+            name: crate::i18n::tr("Ещё приложения").into(),
             ..Default::default()
         };
         if !self.separate_more(&mut menu) {
@@ -2421,7 +2500,7 @@ impl Apps {
             }
         }
         menu.items.push(Entry::new(
-            "Все окна",
+            crate::i18n::tr("Все окна"),
             "",
             "\u{e7f4}",
             None,
@@ -2442,7 +2521,7 @@ impl Apps {
         let stride = self.menu.row_height();
         let line = stride - 1.;
         let scroll = self.menu.items.len() > capacity;
-        ui.text(
+        ui.raw_text(
             43.0,
             0.0,
             width - if scroll { 118.0 } else { 53.0 },
@@ -2502,7 +2581,7 @@ impl Apps {
                 _ if e.label.chars().count() > 28 => e.label.as_str(),
                 _ => "",
             };
-            ui.button(&format!("a:m:{i}"), 0.0, y, width, line, 8.0, tip);
+            ui.raw_button(&format!("a:m:{i}"), 0.0, y, width, line, 8.0, tip);
             if let Some(app) = e.app.as_ref().filter(|_| matches!(e.action, Action::Group)) {
                 self.photo(ui, app, 8.0, y + (line - 21.) * 0.5, 21.0);
             } else {
@@ -2520,7 +2599,7 @@ impl Apps {
                     },
                 );
             }
-            ui.text(41.0, y, width - 50.0, line, &e.label, 13.0, WHITE, 400);
+            ui.raw_text(41.0, y, width - 50.0, line, &e.label, 13.0, WHITE, 400);
         }
         if scroll {
             let track = height - 45.0;
@@ -3102,11 +3181,17 @@ fn symbol(ui: &mut Ui, id: &str, (x, y): (f32, f32), side: f32, glyph: &str, siz
     ui.icon(x, y, side, side, glyph, size, WHITE);
 }
 fn tab(ui: &mut Ui, key: &str, x: f32, y: f32, w: f32, glyph: &str, name: &str) {
-    let label = (name.chars().count() as f32 * 6.8 + 3.0).min(w - 23.0);
+    let name = crate::i18n::tr(name);
+    let label = (name
+        .chars()
+        .map(|c| if is_wide_label(c) { 12.5 } else { 6.8 })
+        .sum::<f32>()
+        + 3.0)
+        .min(w - 23.0);
     let offset = (w - label - 22.0) * 0.5;
     ui.button(&format!("a:open:{key}"), x, y, w, 35.0, 10.0, "");
     ui.icon(x + offset, y, 15.0, 35.0, glyph, 15.0, 0xffe4e4ef);
-    ui.text(
+    ui.raw_text(
         x + offset + 22.0,
         y,
         w - offset - 23.0,
@@ -3133,14 +3218,20 @@ fn preview_action(ui: &mut Ui, id: &str, y: f32, glyph: &str, name: &str, enter:
         ui.icon(653.0, y, 28.0, 36.0, "\u{e751}", 12.0, DIM);
     }
 }
+fn is_wide_label(c: char) -> bool {
+    matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff01}'..='\u{ff60}' | '\u{20000}'..='\u{323af}')
+}
 fn split_label(text: &str) -> (&str, &str) {
     let mut width = 0.0;
     let mut separator = 0;
     for (i, c) in text.char_indices() {
         if matches!(c, ' ' | '-' | '_') {
             separator = i + c.len_utf8();
+        } else if is_wide_label(c) {
+            separator = i;
         }
         width += match c {
+            _ if is_wide_label(c) => 11.8,
             'i' | 'j' | 'l' | 'I' | ' ' | '.' | ',' | '!' | ':' | ';' | '\'' => 3.2,
             'Ж' | 'Ш' | 'Щ' | 'М' | 'Ю' | 'W' | 'M' | 'm' | 'ш' | 'щ' | 'ю' => 10.0,
             _ if c.is_uppercase() => 7.7,
@@ -3161,6 +3252,33 @@ fn split_label(text: &str) -> (&str, &str) {
 #[cfg(test)]
 mod hover_tests {
     use super::*;
+    #[test]
+    fn tools_use_stable_actions_in_all_search_languages() {
+        let apps = Apps::offline();
+        for query in ["Калькулятор", "calculator", "计算器"] {
+            let rows = apps.find(query);
+            assert!(
+                rows.iter()
+                    .any(|e| matches!(e.action, Action::Open("calc"))),
+                "{query}"
+            );
+        }
+        for query in ["Документы", "documents", "文档"] {
+            let rows = apps.find(query);
+            assert!(
+                rows.iter()
+                    .any(|e| matches!(e.action, Action::Folder("shell:Personal"))),
+                "{query}"
+            );
+        }
+    }
+    #[test]
+    fn long_chinese_app_names_wrap_between_characters() {
+        let original = "这是一个较长的应用程序名称";
+        let (first, last) = split_label(original);
+        assert!(!first.is_empty() && !last.is_empty());
+        assert_eq!(format!("{first}{last}"), original);
+    }
     #[test]
     fn fast_reverse_and_three_neighbours_keep_the_same_presented_sizes() {
         for calm in [false, true] {

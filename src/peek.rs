@@ -352,7 +352,7 @@ impl Popup {
                 );
             }
             let title_x = x + if single { 36. } else { 31. };
-            ui.text(
+            ui.raw_text(
                 title_x,
                 y + 1.,
                 (end - title_x - 3.).max(12.),

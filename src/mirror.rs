@@ -22,7 +22,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, PCWSTR, PWSTR, w},
+    core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
 const PICK_CLASS: PCWSTR = w!("Orbita.Mirror.Pick.v1");
@@ -105,7 +105,9 @@ pub fn areas() -> Vec<Area> {
     result.sort_unstable_by_key(|a| a.view);
     result
 }
-const NAME: PCWSTR = w!("Лунокрай · Видео поверх окон");
+fn window_name() -> HSTRING {
+    HSTRING::from(crate::i18n::tr("Лунокрай · Видео поверх окон"))
+}
 const PICK_MESSAGE: &str = "Выделите область видео мышью  ·  Esc — отмена";
 const KEY: COLORREF = COLORREF(0x00ff00ff);
 const CHECK_ID: usize = 302;
@@ -901,9 +903,9 @@ impl Session {
             Action::Pick => {
                 if !self.pick_again() {
                     self.close();
-                    hint(w!(
-                        "Откройте нужную вкладку, разверните окно браузера и снова выберите область видео."
-                    ));
+                    hint(
+                        "Откройте нужную вкладку, разверните окно браузера и снова выберите область видео.",
+                    );
                 }
             }
             Action::Close => self.close(),
@@ -1030,7 +1032,7 @@ unsafe fn label(dc: HDC, mut r: RECT, text: &str, size: i32, color: u32, bold: b
     let old = SelectObject(dc, font.into());
     let _ = SetBkMode(dc, TRANSPARENT);
     let _ = SetTextColor(dc, rgb(color));
-    let mut buffer: Vec<_> = text.encode_utf16().collect();
+    let mut buffer: Vec<_> = crate::i18n::tr(text).encode_utf16().collect();
     let _ = DrawTextW(
         dc,
         &mut buffer,
@@ -1220,6 +1222,9 @@ unsafe fn paint_video(hwnd: HWND, s: &Session) {
 }
 
 unsafe extern "system" fn pick_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::pointers::client_message(hwnd, msg, wp, lp, "pointer:9") {
+        return LRESULT(1);
+    }
     let Some(s) = session() else {
         return DefWindowProcW(hwnd, msg, wp, lp);
     };
@@ -1288,6 +1293,9 @@ fn hit(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
 }
 unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::pointers::client_message(hwnd, msg, wp, lp, "button") {
+        return LRESULT(1);
+    }
     if msg == WM_NCCALCSIZE {
         return LRESULT(0);
     }
@@ -1414,7 +1422,7 @@ impl OwnedWindow {
             match CreateWindowExW(
                 ex,
                 class,
-                NAME,
+                &window_name(),
                 style,
                 0,
                 0,
@@ -1480,10 +1488,15 @@ impl Drop for OwnedWindow {
         }
     }
 }
-fn hint(_text: PCWSTR) {
+fn hint(_text: &str) {
     #[cfg(not(test))]
     unsafe {
-        let _ = MessageBoxW(None, _text, NAME, MB_OK | MB_ICONINFORMATION);
+        let _ = MessageBoxW(
+            None,
+            &HSTRING::from(crate::i18n::tr(_text)),
+            &window_name(),
+            MB_OK | MB_ICONINFORMATION,
+        );
     }
 }
 struct Dpi(DPI_AWARENESS_CONTEXT);
@@ -1499,13 +1512,11 @@ pub fn mirror_main(source: isize) {
     let _dpi =
         Dpi(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) });
     let Some(source) = Source::open(HWND(source as _)) else {
-        hint(w!(
-            "Откройте видимую вкладку с видео в поддерживаемом браузере и повторите выбор."
-        ));
+        hint("Откройте видимую вкладку с видео в поддерживаемом браузере и повторите выбор.");
         return;
     };
     let (Some(picker), Some(view)) = (OwnedWindow::picker(), OwnedWindow::view()) else {
-        hint(w!("Не удалось открыть окно поверх рабочего стола."));
+        hint("Не удалось открыть окно поверх рабочего стола.");
         return;
     };
     let s = Rc::new(Session::new(source, picker.hwnd, view.hwnd));
@@ -1516,9 +1527,9 @@ pub fn mirror_main(source: isize) {
         unsafe {
             let _ = ShowWindow(picker.hwnd, SW_HIDE);
         }
-        hint(w!(
-            "Перейдите в нужную вкладку, разверните окно браузера и снова выберите область видео."
-        ));
+        hint(
+            "Перейдите в нужную вкладку, разверните окно браузера и снова выберите область видео.",
+        );
     } else {
         let mut msg = MSG::default();
         unsafe {

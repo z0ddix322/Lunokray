@@ -8,15 +8,19 @@ mod bar;
 mod browser;
 mod config;
 mod contextual;
+mod control_styles;
 mod desktop_edge;
+mod desktop_menu;
 mod devices;
 mod displays;
 mod draw;
 mod drop_target;
 mod edit;
 mod graphics;
+mod i18n;
 mod icon_scale;
 mod input;
+mod islands;
 mod keys;
 mod layout;
 mod localvideo;
@@ -26,11 +30,13 @@ mod navigation;
 mod notices;
 mod outputs;
 mod peek;
+mod personal;
 mod pip;
 mod planner;
 #[cfg(feature = "review")]
 mod player_checks;
 mod players;
+mod pointers;
 mod quick;
 mod routing;
 mod scenery;
@@ -53,6 +59,7 @@ mod visibility;
 mod wall_host;
 mod wallpaper;
 mod window_fx;
+mod workspaces;
 use crate::bar::Bar;
 use shell::Screen;
 use std::{
@@ -75,8 +82,12 @@ static END: AtomicBool = AtomicBool::new(false);
 static RESIZE: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 const REVIEW: PCWSTR = w!("Orbita.Rust.Review.2");
+const OPEN_LOOK: u32 = WM_APP + 23;
 const CLOSE_MENU: u32 = WM_APP + 22;
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if pointers::message(h, msg, w, l) {
+        return LRESULT(1);
+    }
     if apps::attention::message(h, msg, w, l) {
         return LRESULT(0);
     }
@@ -169,9 +180,13 @@ fn create_host(screen: Screen, review: bool, secondary: bool) -> Result<HWND> {
             ex,
             class,
             if review {
-                w!("Лунокрай · Проверка панели")
+                i18n::pick(
+                    w!("Лунокрай · Проверка панели"),
+                    w!("Lunokray · Preview"),
+                    w!("Lunokray · 预览"),
+                )
             } else {
-                w!("Лунокрай")
+                i18n::pick(w!("Лунокрай"), w!("Lunokray"), w!("Lunokray"))
             },
             WS_POPUP,
             x,
@@ -204,6 +219,7 @@ fn message(bar: &mut Bar, m: &MSG) -> bool {
                 let _ = TrackMouseEvent(&mut t);
             }
             bar.mouse_move(x, y);
+            pointers::hover(bar.hwnd, &bar.hover, bar.apps.drag_active());
         }
         windows::Win32::UI::Controls::WM_MOUSELEAVE => bar.leave(),
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -256,6 +272,7 @@ fn message(bar: &mut Bar, m: &MSG) -> bool {
         WM_CHAR => bar.character(wp as u16),
         WM_HOTKEY if !bar.safe => bar.hotkey(wp),
         shell::OPEN_WIN if !bar.safe && bar.cfg.start_key => bar.launcher_key(wp == 1),
+        OPEN_LOOK if !bar.safe => bar.switch("look"),
         CLOSE_MENU if bar.review && bar.page.is_empty() => bar.running = false,
         CLOSE_MENU if bar.page.is_empty() => {
             bar.end_dock_focus(true);
@@ -354,7 +371,10 @@ fn loop_ui(bar: &mut Bar) -> Result<()> {
             || (bar.hover.starts_with("a:t:")
                 && now.saturating_duration_since(bar.hover_at)
                     < std::time::Duration::from_millis(330))
-            || bar.sound.playing() && bar.visible && bar.cfg.music && bar.pip.quick().is_none()
+            || bar.sound.playing()
+                && (bar.visible || bar.secondary_visible)
+                && bar.cfg.music
+                && bar.pip.quick().is_none()
         {
             32
         } else {
@@ -408,7 +428,13 @@ fn desktop(review: bool) -> Result<()> {
         }
         bar.activate_guard()
             .map_err(|_| Error::from_hresult(E_FAIL))?;
+        bar.apply_personal();
         let result = loop_ui(&mut bar);
+        if !bar.safe {
+            let _ = pointers::scheme::request(h, false);
+        }
+        bar.desktop_menu.take();
+        pointers::configure(false);
         bar.planner.close();
         bar.guard.take();
         bar.keys.take();
@@ -421,6 +447,20 @@ fn desktop(review: bool) -> Result<()> {
 }
 fn run(args: &[OsString]) -> Result<()> {
     let mode = args.get(1).and_then(|v| v.to_str()).unwrap_or_default();
+    if matches!(mode, "--preview" | "--review") {
+        i18n::preview_language();
+    } else if !mode.starts_with("--check-")
+        && !matches!(
+            mode,
+            "--guard" | "--restore" | "--exit" | "--status" | "--wallpaper"
+        )
+    {
+        let prefs = config::Config::load(&config::Config::path());
+        prefs.language.apply();
+        if matches!(mode, "--video" | "--mirror") {
+            pointers::configure(prefs.custom_pointers);
+        }
+    }
     let number = |i: usize| {
         args.get(i)
             .and_then(|v| v.to_str())
@@ -428,6 +468,13 @@ fn run(args: &[OsString]) -> Result<()> {
             .unwrap_or(0)
     };
     match mode {
+        #[cfg(feature = "review")]
+        "--check-menu" => {
+            if !desktop_menu::probe() {
+                std::process::exit(2);
+            }
+            return Ok(());
+        }
         #[cfg(feature = "review")]
         "--check-discovery" => {
             player_checks::discovery();

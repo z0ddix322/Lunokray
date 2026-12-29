@@ -253,7 +253,11 @@ impl Edge {
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | z,
                 CLASS,
-                w!("Показать рабочий стол"),
+                crate::i18n::pick(
+                    w!("Показать рабочий стол"),
+                    w!("Show desktop"),
+                    w!("显示桌面"),
+                ),
                 WS_POPUP,
                 bounds.left,
                 bounds.top,

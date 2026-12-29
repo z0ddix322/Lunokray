@@ -64,10 +64,10 @@ const DEMO_COLORS: [(u32, u32); 8] = [
 ];
 pub(super) fn demo_app(i: usize) -> App {
     App::new(
-        DEMOS[i].0.into(),
+        crate::i18n::tr(DEMOS[i].0).into(),
         format!("offline-{}.exe", i + 1),
         String::new(),
-        String::new(),
+        format!("Lunokray.Demo!App{}", i + 1),
     )
 }
 impl Apps {
@@ -729,9 +729,9 @@ impl Apps {
             // Keep the drop targets on the stationary grid even while the
             // artwork is moving. The original pressed target owns the drag.
             if grab.is_some() {
-                ui.hit(&id, x, 0., STEP, 44., &g.app.name);
+                ui.raw_hit(&id, x, 0., STEP, 44., &g.app.name);
             } else {
-                ui.button(&id, x, 0., STEP, 44., 10., &g.app.name);
+                ui.raw_button(&id, x, 0., STEP, 44., 10., &g.app.name);
             }
             if grab.is_some_and(|m| m.src == i) {
                 continue;
@@ -847,7 +847,7 @@ impl Apps {
                 ui.rect(x + 2.0, y + 2.0, stride - 4.0, 78.0, 12.0, CHIP);
             }
             if grab.is_none() {
-                ui.button(&id, x + 2., y + 2., stride - 4., 78., 12., &name);
+                ui.raw_button(&id, x + 2., y + 2., stride - 4., 78., 12., &name);
             }
             let t = self.grid_motion.progress(ui, &id);
             self.zoom_photo(ui, a, (x + stride / 2., y + 25.), (36., 39.75), t);
@@ -860,7 +860,7 @@ impl Apps {
             } else {
                 11.8
             };
-            ui.center(
+            ui.raw_center(
                 x + 2.0,
                 y + 48.0,
                 stride - 4.0,
@@ -871,7 +871,7 @@ impl Apps {
                 400,
             );
             if !line2.is_empty() {
-                ui.center(
+                ui.raw_center(
                     x + 2.0,
                     y + 62.0,
                     stride - 4.0,

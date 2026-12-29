@@ -1,60 +1,66 @@
-# Что работает как в Windows 11
+# Windows 11 taskbar behavior in Lunokray 2.8.0
 
-[К проекту](../README.md) · [Инструкция](../Памятка.md) · [Как проверить сборку](build.md)
+[Project](../README.md) · [User guide](guide.md) · [Build and test](build.md) · [Privacy](privacy.md)
 
-Версия **2.7.0**. Для сравнения использованы разделы Microsoft о [настройке панели задач](https://support.microsoft.com/ru-ru/windows/experience/personalization/customize-the-taskbar-in-windows), [навигации](https://support.microsoft.com/en-us/accessibility/windows/navigate-and-explore-the-windows-taskbar) и [сочетаниях клавиш](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows). Набор системных функций зависит от выпуска Windows, оборудования и установленных приложений.
+This page compares Lunokray with Microsoft's guides to [customizing the Windows taskbar](https://support.microsoft.com/en-us/windows/experience/personalization/customize-the-taskbar-in-windows), [navigating the taskbar](https://support.microsoft.com/en-us/accessibility/windows/navigate-and-explore-the-windows-taskbar) and [Windows keyboard shortcuts](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows). Available commands depend on your Windows version, hardware and apps.
 
-## Приложения и закрепления
+## Start, apps and pins
 
-| Задача | Как это работает в «Лунокрае» |
+| Task | How it works in Lunokray |
 | --- | --- |
-| Открыть «Пуск» | Нажмите Win или кнопку с четырьмя плитками. Откроется своя сетка с поиском, списком окон и настройками. Отключение «Win открывает приложения» возвращает обработку клавиши системе. |
-| Открыть меню Win + X | Правый щелчок по «Пуску» открывает меню системных инструментов. Сочетание Win + X обслуживает Windows. Состав меню может различаться. |
-| Найти приложение | Кнопку поиска можно скрыть, привязать к поиску Windows или к локальному поиску приложений, окон и инструментов. Индекс файлов и веб-результаты доступны через Windows. |
-| Посмотреть виртуальные рабочие столы | В разделе «Панель» выберите системное представление задач. Можно заменить его списком «Все окна» или скрыть кнопку. Win + Tab остаётся системным. |
-| Открыть виджеты | Включите кнопку виджетов. Она вызывает системную доску Windows, если та доступна. Постоянной погодной сводки в кнопке нет. |
-| Закрепить из Проводника | Изменения системных закреплений читаются в фоне. Поддержаны обычные ярлыки и распознаваемые элементы приложений Store. Структура системных данных зависит от версии Explorer. |
-| Закрепить перетаскиванием | Перенесите EXE, LNK, поддерживаемый ярлык Steam или элемент приложений Windows. Для плиток «Пуска», поиска и «Всех окон» есть нижняя строка закрепления. |
-| Открепить | Правый щелчок → «Открепить от панели задач». Изменения внутри «Лунокрая» локальные. Программа не переписывает системный список Windows. |
-| Переставить значки | Перетащите их вдоль ряда. С Ctrl два значка меняются местами. Esc отменяет перенос. Для меню и панели хранятся разные последовательности. |
-| Передать документ в программу | Задержите документ над значком или миниатюрой и перенесите в появившееся окно. Панель не забирает документ. Приём файла зависит от приложения и уровня его прав. |
-| Найти скрытые значки | Нажмите «Ещё». На панели до 12 кнопок. При нехватке места последнюю занимает вход в список остальных. Для скрытых приложений доступна команда «Показать в Dock». |
+| Open Start | Press **Win** or click the four-tile button. The Lunokray launcher includes search, a window list and settings. Turn off **Win opens the launcher** to give the key back to Windows. |
+| Open the power-user menu | Right-click Start for system tools. Windows handles **Win + X** and can offer a different set of commands. |
+| Search | The search button can open local app, window and tool search or Windows Search. Use Windows Search for indexed files and web results. You can also hide the button. |
+| Manage virtual desktops | In **Look and behavior → Taskbar**, choose the Windows **Task View** button, the local **All windows** list or no button. **Win + Tab** still belongs to Windows. |
+| Open Widgets | Enable the Widgets button to open the Windows board where available. The button has no persistent weather summary. |
+| Pin from File Explorer | Lunokray checks Windows pins in the background. It imports ordinary shortcuts and supported Microsoft Store entries. Detection depends on the Explorer version and the pin format. |
+| Pin by dragging | Drop a local EXE, LNK, supported Steam game shortcut or Windows Apps folder item on the Dock. Drag items from the launcher, search or **All windows** onto the pin strip. |
+| Unpin | Right-click an app and choose **Unpin from taskbar**. Lunokray stores its own changes locally and leaves Windows pins intact. |
+| Reorder | Drag along the row. Hold **Ctrl** to swap two icons or press **Esc** to cancel. The launcher and Dock keep separate orders. |
+| Drop a document into an app | Hold it over an icon or thumbnail, wait for the window to appear, then drop it inside the window. The destination app must accept that file and the current privilege level. |
+| Find overflow apps | The Dock fits up to 12 buttons. When space runs out, the last button opens the overflow list. Right-click a hidden app and choose **Show in Dock** to exchange it with the last visible app. |
 
-## Окна и правая кнопка мыши
+## Windows and context menus
 
-| Задача | Действие или ограничение |
+| Task | Action or limitation |
 | --- | --- |
-| Активировать или свернуть окно | Щелчок по кнопке. У отдельного окна повторный щелчок переключает сворачивание и восстановление. |
-| Выбрать одно из нескольких окон | Наведите мышь на группу или щёлкните по ней. В настройках можно изменить поведение щелчка. |
-| Увидеть окно целиком | Удерживайте указатель на изображении около 0,4 секунды. При уходе указателя предпросмотр исчезает без смены фокуса. |
-| Свернуть, развернуть, вернуть размер, закрыть | Кнопки на миниатюре и её контекстное меню действуют на выбранное окно. Средняя кнопка по миниатюре закрывает его. Для защищённого окна изображение может быть недоступно. |
-| Открыть ещё одно окно | Shift + щелчок или средняя кнопка на значке. Некоторые программы повторно активируют уже открытое окно. |
-| Управлять группой | Shift + правая кнопка открывает действия для окна или группы. Обычная правая кнопка показывает также запуск, закрепление и недавние документы, когда они доступны. |
-| Запустить с повышением прав | Для поддерживаемых программ доступна команда запуска от администратора с обычным запросом Windows. |
-| Недавние документы | Загружаются по запросу из списка Windows для выбранного приложения. Произвольные собственные команды и закреплённые документы сторонних Jump Lists не воспроизводятся полностью. |
-| Вывести подписи на кнопках | В настройках группировки доступны «Всегда», «При заполнении» и «Никогда». Отдельные кнопки одного приложения перемещаются общей группой. |
-| Увидеть событие приложения | Поддержаны запросы Windows на подсветку и счётчики некоторых почтовых клиентов и мессенджеров, если число есть в заголовке. Произвольные накладки, кнопки и индикаторы прогресса сторонних программ не копируются. |
+| Bring back or minimize a window | Click its icon. Clicking the active single-window app minimizes it. Click again to restore it. |
+| Choose a window in a group | Hover over or click the group. You can change the grouped-click behavior in Taskbar settings. |
+| Preview a window at full size | Hold the pointer over its thumbnail for about 0.4 seconds. Move away to dismiss the preview without changing focus. Windows can hide the image of a protected window. |
+| Minimize, maximize, restore or close | Use the controls on a thumbnail or right-click it for that window's menu. Middle-clicking a thumbnail closes the window. |
+| Request another window | Shift-click or middle-click an app icon. A single-instance app may reopen its existing window. |
+| Manage a group | **Shift + right-click** opens window or group commands. An ordinary right-click also offers launch and pin actions and, where available, recent files. |
+| Run as administrator | Supported apps offer an elevated launch through the normal Windows confirmation prompt. |
+| Open recent documents | **Recent files** requests the app's Windows list on demand. Some third-party Jump Lists include pinned documents or custom commands that Lunokray cannot reproduce. |
+| Show separate buttons | **Combine windows** offers **Always**, **When full** and **Never**. Separate buttons belonging to the same app move together when you reorder them. |
+| Notice app activity | Windows attention requests can highlight icons. Some mail and chat apps expose unread counts in their titles. Arbitrary overlay icons, thumbnail controls and progress bars from third-party apps are outside this support. |
+| Right-click empty space | Right-click a divider or unused space inside the bar to reach Task Manager, Windows taskbar settings and Lunokray settings. Gaps between sections pass through to the desktop. |
+| Right-click the desktop | Turn on **Desktop context menu** in **Language and interface** for supported Explorer actions. Hold **Shift** while right-clicking to open the native menu. Unsupported or ambiguous selections keep the Windows menu. |
 
-## Трей, системные кнопки и экраны
+## System tray, shortcuts and displays
 
-| Задача | Действие или ограничение |
+| Task | Action or limitation |
 | --- | --- |
-| Уведомления и быстрые настройки | Для колокольчика и быстрых настроек можно выбрать «Лунокрай» или Windows. Win + N и Win + A остаются системными. Получение уведомлений других приложений в собственной ленте требует разрешения. |
-| Открыть трей | Стрелка или Win + B. Левая кнопка вызывает действие программы, правая открывает её меню. Значки можно переставлять. Состав и качество изображений зависят от того, что предоставляет Explorer. |
-| Двойной щелчок по значку трея | Две последовательные команды могут прийти в приложение как одиночные щелчки. Если для открытия требуется именно двойной, временно покажите панель Windows через Ctrl + Alt + F10. |
-| Звук | Нажмите динамик для выбора устройства воспроизведения или ввода. Правый щелчок открывает команды микшера. Колесо над приложением регулирует его громкость, если есть аудиосеанс. |
-| Wi-Fi, Bluetooth, питание и яркость | Доступность прямых переключателей и регулировки яркости зависит от сети, оборудования и драйвера. Для остальных действий открываются параметры Windows. |
-| Время и календарь | В контекстном меню часов можно показывать секунды, скрывать дату и время и открывать параметры Windows. У «Лунокрая» локальный календарь и собственные напоминания. |
-| Язык ввода | Кнопка раскладки переключает язык. Контекстное меню открывает языковые настройки Windows. |
-| Рабочий стол | Щелчок в нижнем правом углу. Эту область можно отключить в разделе «Панель». Win + D остаётся системным. |
-| Расположение | По центру или слева у нижнего края. Компактный размер, стекло, цвета и автоскрытие регулируются независимо. |
-| Полный экран | Учитываются игры и видео, включая окно без рамки, занимающее экран. Обычное развёрнутое окно с рабочей областью не считается полноэкранным. |
-| Несколько мониторов | Общие приложения и порядок на всех экранах или только основная панель. Масштаб, геометрия и полноэкранные окна учитываются для каждого монитора. Отдельных списков приложений по мониторам нет. |
-| Сенсорные устройства и специальные возможности | Через «Системные инструменты» доступны клавиатуры, доступность, фокусировка, устройства и параметры разрешений. Сенсорная панель планшета, меню пера и системные индикаторы записи или трансляции полностью не воспроизводятся. |
-| Контекстное меню свободной области | Правый щелчок по свободному месту внутри панели открывает диспетчер задач, параметры Windows и настройки «Лунокрая». Место между блоками остаётся доступным рабочему столу. |
+| Notifications and Quick settings | Choose Lunokray or Windows for the corresponding buttons. **Win + N** and **Win + A** still open the Windows panels. Reading other apps' notifications in Lunokray requires permission. |
+| Find moved controls | **Compact islands** is on by default. Open Lunokray Quick settings for hidden tray icons, the keyboard layout, Workspaces, Today and notifications in its bottom row. |
+| Open the tray | Use the upward arrow where visible, the Quick settings shortcut or **Win + B**. Click for the app's default action or right-click for its menu. You can reorder icons. Explorer determines which icons and images are available. |
+| Double-click a tray icon | Some apps receive two single clicks. If an app requires a double-click, temporarily show the native taskbar with **Ctrl + Alt + F10**. |
+| Change audio devices | Click the speaker to choose a playback device or microphone. Right-click for mixer commands. Scroll over an app icon to adjust its active audio session. |
+| Manage Wi-Fi, Bluetooth, power and brightness | Direct controls depend on hardware, drivers and current connectivity. Other commands open Windows Settings. |
+| Adjust the clock or open the calendar | Right-click the clock for seconds, date and time visibility and Windows settings. Lunokray supplies a local calendar and reminders. |
+| Change the keyboard layout | Use the layout button. Its context menu opens Windows language settings. The bar's display language is a separate choice. |
+| Show desktop | Click the narrow lower-right edge of a managed monitor. You can turn the button off under **Taskbar**. **Win + D** remains a Windows shortcut. |
+| Change position or size | Align the bar to the left or center along the bottom edge. Compact sizing, colors, glass and auto-hide are separate options. |
+| Play full-screen video or games | A borderless window covering the full display also qualifies. A standard maximized window that only fills the work area leaves the bar visible. |
+| Use multiple monitors | Show the bar on all managed displays or just the main one. Each display has its own DPI, layout and full-screen detection. All bars share the same app list and order. |
+| Open touch and accessibility tools | **System tools** links to keyboard, accessibility, focus, device and app-permission settings. The tablet touchpad, pen menu and Windows recording or casting indicators are not fully replicated. |
 
-## Клавиатура и возврат
+## Workspace shortcuts and recovery
 
-[Сочетания и действия](../Памятка.md) работают в рамках текущего пользовательского сеанса. Другие программы могут занять отдельные сочетания. Системные диалоги безопасности обслуживает Windows.
+**Workspaces** saves up to nine app sets. It can start missing apps, position matching ordinary windows and silence Lunokray notifications. Windows virtual desktops remain separate. Apps decide which documents or tabs to reopen.
 
-**Ctrl + Alt + F10** временно показывает панель Windows. **Ctrl + Alt + F12** завершает работу. Если сочетание недоступно, запустите `Lunokray.exe --restore` из папки программы.
+While **Win opens the launcher** and the workspace shortcut switch are enabled, **Win + Alt + 1–9** starts a configured set. Unassigned slots and **Win + Alt + 0** keep their app-menu behavior. Turn off the switch on the Workspaces page to use all ten app menus from the keyboard. Click **Launch** to run a workspace at any time.
+
+See the [user guide](guide.md) for all shortcuts. Another program can claim a shortcut. Windows handles security prompts.
+
+**Ctrl + Alt + F10** shows the Windows taskbar for 16 seconds. **Ctrl + Alt + F12** quits Lunokray and restores the system bar. If the shortcut is unavailable, run `Lunokray.exe --restore` from the program folder.

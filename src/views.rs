@@ -1,5 +1,6 @@
 //! Native taskbar controls; panels use the same local coordinates at every scale.
 #![allow(clippy::too_many_arguments)]
+use crate::i18n::{pick, tr};
 use crate::{
     apps::Apps,
     config::{COLORS, Config},
@@ -8,22 +9,7 @@ use crate::{
     system::Status,
     ui::*,
 };
-use chrono::{Datelike, Local, Timelike};
-pub const DAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-const MONTH: [&str; 12] = [
-    "января",
-    "февраля",
-    "марта",
-    "апреля",
-    "мая",
-    "июня",
-    "июля",
-    "августа",
-    "сентября",
-    "октября",
-    "ноября",
-    "декабря",
-];
+use chrono::{Local, Timelike};
 const VIOLET: u32 = 0xffd5c5fe;
 pub fn apps(
     ui: &mut Ui,
@@ -83,7 +69,7 @@ pub fn apps(
     a.strip(&mut items, frame);
     ui.append(items, opts.offset(), 0.);
 }
-fn speaker(s: &Sound) -> &'static str {
+pub(crate) fn speaker(s: &Sound) -> &'static str {
     if s.muted() || !s.available() || s.volume() <= 0 {
         "\u{e74f}"
     } else if s.volume() < 33 {
@@ -94,7 +80,7 @@ fn speaker(s: &Sound) -> &'static str {
         "\u{e995}"
     }
 }
-fn net(s: &Status) -> &'static str {
+pub(crate) fn net(s: &Status) -> &'static str {
     if s.wifi {
         "\u{e701}"
     } else if s.connected {
@@ -103,17 +89,22 @@ fn net(s: &Status) -> &'static str {
         "\u{e774}"
     }
 }
-pub fn system(ui: &mut Ui, lang: &str, s: &Sound, info: &Status, unread: usize) {
-    let label = if !s.available() {
-        "Устройство вывода недоступно".to_string()
+pub(crate) fn volume_label(s: &Sound) -> String {
+    if !s.available() {
+        tr("Устройство вывода недоступно").to_string()
     } else if s.muted() {
-        "Звук выключен".to_string()
+        tr("Звук выключен").to_string()
     } else {
         format!(
-            "Вывод звука  ·  {} %  ·  Колесо меняет громкость",
-            s.volume()
+            "{}  ·  {} %  ·  {}",
+            tr("Вывод звука"),
+            s.volume(),
+            tr("Колесо меняет громкость")
         )
-    };
+    }
+}
+pub fn system(ui: &mut Ui, lang: &str, s: &Sound, info: &Status, unread: usize) {
+    let label = volume_label(s);
     let mut x = 9.;
     for (width, id, g, size, hint) in [
         (27., "s:tray", "\u{e70e}", 13., "Значки в трее"),
@@ -141,13 +132,16 @@ pub fn system(ui: &mut Ui, lang: &str, s: &Sound, info: &Status, unread: usize) 
         x += width;
     }
 }
+fn day_width() -> f32 {
+    crate::i18n::pick(46., 54., 52.)
+}
 pub fn date_width(o: &Config, timer: &str) -> f32 {
     (if !o.taskbar.clock {
         48.
     } else if o.seconds {
-        146.
+        100. + day_width()
     } else {
-        118.
+        72. + day_width()
     }) + if timer.is_empty() {
         0.
     } else if timer.len() > 5 {
@@ -180,28 +174,40 @@ pub fn date(ui: &mut Ui, o: &Config, timer: &str) {
     let time = n
         .format(if o.seconds { "%H:%M:%S" } else { "%H:%M" })
         .to_string();
-    let day = format!(
-        "{} {}",
-        DAYS[n.weekday().num_days_from_monday() as usize],
-        n.day()
-    );
+    let day = crate::i18n::planner::bar_day(n.date_naive());
     let tip = format!(
-        "{} {} {}  ·  Календарь",
-        n.day(),
-        MONTH[n.month0() as usize],
-        n.year()
+        "{}  ·  {}",
+        crate::i18n::planner::full_date(n.date_naive()),
+        tr("Календарь")
     );
     ui.button("s:clock", 10., 5., w, 34., 10., "Часы и таймер");
     ui.center(10., 0., w, 44., &time, 14.4, WHITE, 600);
-    ui.button("s:calendar", 10. + w, 5., 46., 34., 10., &tip);
-    ui.center(10. + w, 0., 46., 44., &day, 13.4, 0xffcdcdd5, 400);
+    ui.button("s:calendar", 10. + w, 5., day_width(), 34., 10., &tip);
+    ui.center(10. + w, 0., day_width(), 44., &day, 13.4, 0xffcdcdd5, 400);
     if !timer.is_empty() {
-        let width = ui.width - w - 66.;
-        ui.button("s:timer", 56. + w, 5., width, 34., 10., "Показать таймер");
-        ui.center(56. + w, 0., width, 44., timer, 13., 0xffffbc72, 600);
+        let width = ui.width - w - 20. - day_width();
+        ui.button(
+            "s:timer",
+            10. + w + day_width(),
+            5.,
+            width,
+            34.,
+            10.,
+            "Показать таймер",
+        );
+        ui.center(
+            10. + w + day_width(),
+            0.,
+            width,
+            44.,
+            timer,
+            13.,
+            0xffffbc72,
+            600,
+        );
     }
 }
-fn tiles(ui: &mut Ui, y: f32, entries: [(&str, &str, &str, &str); 8]) {
+pub(crate) fn tiles(ui: &mut Ui, y: f32, entries: [(&str, &str, &str, &str); 8]) {
     let w = (ui.width - 21.) * 0.25;
     for (i, (id, g, title, tip)) in entries.into_iter().enumerate() {
         let x = (i % 4) as f32 * (w + 7.);
@@ -357,7 +363,13 @@ pub fn center(ui: &mut Ui, s: &Sound, st: &Status, dev: &crate::devices::State, 
     .enumerate()
     {
         let y = 177. + i as f32 * 56.;
-        ui.button(id, 0., y, 334., 56., 18., title);
+        let supplied = if i == 0 {
+            dev.ssid.is_some() && dev.wifi == Some(true)
+        } else {
+            dev.headset.is_some()
+        };
+        let title = if supplied { title } else { tr(title) };
+        ui.raw_button(id, 0., y, 334., 56., 18., title);
         ui.rect(
             12.,
             y + 10.,
@@ -375,7 +387,7 @@ pub fn center(ui: &mut Ui, s: &Sound, st: &Status, dev: &crate::devices::State, 
             16.5,
             if active { INK } else { WHITE },
         );
-        ui.text(60., y + 7., 232., 22., title, 14., WHITE, 600);
+        ui.raw_text(60., y + 7., 232., 22., title, 14., WHITE, 600);
         ui.text(60., y + 28., 232., 19., description, 12.5, GREY, 400);
         ui.icon(298., y, 28., 56., "\u{e76c}", 12., GREY);
     }
@@ -443,12 +455,7 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
         12..=17 => "Добрый день",
         _ => "Добрый вечер",
     };
-    let day = format!(
-        "{} {} {}",
-        DAYS[now.weekday().num_days_from_monday() as usize],
-        now.day(),
-        MONTH[now.month0() as usize]
-    );
+    let day = crate::i18n::planner::compact_date(now.date_naive());
     ui.button("s:clock", 0., 0., 246., 48., 12., "Часы и таймер");
     ui.text(
         4.,
@@ -463,6 +470,7 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
     ui.text(102., 4., 158., 22., greeting, 13.4, WHITE, 600);
     ui.text(102., 25., 158., 20., &day, 12.3, GREY, 400);
     for (i, (id, icon, label)) in [
+        ("s:spaces", "\u{e8a9}", "Рабочие наборы"),
         ("s:launcher", "\u{e71d}", "Приложения"),
         ("s:look", "\u{e713}", "Вид панели"),
         ("s:close", "\u{e8bb}", "Закрыть"),
@@ -470,25 +478,25 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
     .into_iter()
     .enumerate()
     {
-        let x = 288. + 34. * i as f32;
+        let x = 254. + 34. * i as f32;
         ui.button(id, x, 7., 34., 36., 12., label);
         ui.icon(x, 7., 34., 36., icon, 16., WHITE);
     }
     let count = organizer.tasks_today();
     let text = if count == 0 {
-        "Планов на сегодня пока нет".to_string()
+        tr("Планов на сегодня пока нет").to_string()
     } else {
         organizer.next_task()
     };
     let title = if count == 0 {
         "Мой день".to_string()
     } else {
-        format!("Осталось на сегодня   {count}")
+        format!("{}   {count}", tr("Осталось на сегодня"))
     };
     ui.gradient(0., 58., 390., 80., 18., 0xff453953, 0xff241f32);
     ui.button("s:today", 0., 58., 390., 80., 18., "Задачи на сегодня");
     ui.text(18., 74., 307., 19., &title, 12.5, VIOLET, 500);
-    ui.text(18., 96., 304., 25., &text, 16.4, WHITE, 600);
+    ui.raw_text(18., 96., 304., 25., &text, 16.4, WHITE, 600);
     ui.rect(340., 81., 34., 34., 17., ui.accent);
     ui.icon(340., 81., 34., 34., "\u{e710}", 14., INK);
     let (p, v) = Status::ram();
@@ -498,14 +506,18 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
             "\u{e964}",
             "Занято памяти",
             0xff79cdf8,
-            format!("{v:.1} ГБ  ·  {p} %"),
+            format!("{v:.1} {}  ·  {p} %", tr("ГБ")),
         ),
         (
             "s:disk",
             "\u{eda2}",
             "Место на диске",
             0xff61dda5,
-            format!("{:.1} ГБ свободно", status.free as f64 / 1073741824.),
+            format!(
+                "{:.1} {}",
+                status.free as f64 / 1073741824.,
+                tr("ГБ свободно")
+            ),
         ),
     ]
     .into_iter()
@@ -521,7 +533,7 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
             188.,
             166.,
             26.,
-            &value.replace('.', ","),
+            &value.replace('.', pick(",", ".", ".")),
             15.,
             WHITE,
             600,
@@ -577,22 +589,23 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     crate::style::entry(ui, o, wall);
     ui.rect(0., 105., 360., 73., 18., CARD);
     ui.button(
-        "s:themes",
+        "s:gallery",
         2.,
         105.,
-        356.,
+        313.,
         28.,
         14.,
         "Выбрать тему отдельного блока или всей панели",
     );
-    ui.text(15., 106., 210., 27., "Темы блоков и цвет", 13.5, WHITE, 600);
+    ui.text(15., 106., 210., 27., "Галерея стилей", 13.5, WHITE, 600);
     let label = if o.themes.overrides() > 0 {
         "Свои темы"
     } else {
         o.themes.name()
     };
-    ui.center(223., 106., 104., 27., label, 12.5, ui.accent, 500);
-    ui.icon(322., 106., 31., 27., "\u{e76c}", 13., WHITE);
+    ui.center(217., 106., 96., 27., label, 12.5, ui.accent, 500);
+    ui.button("s:themes", 316., 105., 41., 28., 13., "Темы блоков и цвет");
+    ui.icon(320., 106., 33., 27., "\u{e9e9}", 15., WHITE);
     let labels = ACCENT_NAMES;
     for (i, c) in COLORS.iter().enumerate() {
         let x = 10. + i as f32 * 42.5;
@@ -602,7 +615,30 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
             ui.icon(x, 133., 42., 38., "\u{e73e}", 14., INK);
         }
     }
-    ui.rect(0., 186., 360., 311., 18., CARD);
+    ui.rect(0., 186., 360., 36., 15., CARD);
+    ui.button(
+        "s:personal",
+        0.,
+        186.,
+        360.,
+        36.,
+        15.,
+        "Язык, курсор и меню рабочего стола",
+    );
+    ui.icon(9., 186., 30., 36., "\u{e774}", 15., ui.accent);
+    ui.text(44., 186., 189., 36., "Язык и интерфейс", 13.4, WHITE, 600);
+    ui.raw_center(
+        234.,
+        186.,
+        88.,
+        36.,
+        crate::i18n::language().label(),
+        12.4,
+        GREY,
+        500,
+    );
+    ui.icon(322., 186., 31., 36., "\u{e76c}", 13., WHITE);
+    ui.rect(0., 229., 360., 275., 18., CARD);
     for (i, (id, icon, label, on)) in [
         ("s:compact", "\u{e73f}", "Компактная панель", o.compact),
         ("s:flat", "\u{ea3a}", "Скруглённые капсулы", !o.flat),
@@ -632,7 +668,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .into_iter()
     .enumerate()
     {
-        let y = 188.5 + 34. * i as f32;
+        let y = 231.5 + 30. * i as f32;
         let tip = match id {
             "s:autohide" => "Подведите курсор к нижнему краю, чтобы показать панель",
             "s:games" => "Скрывать на экране с полноэкранным видео или игрой",
@@ -643,16 +679,16 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
             3.,
             y,
             if id == "s:motion" { 195. } else { 354. },
-            34.,
+            30.,
             13.,
             tip,
         );
         if id == "s:motion" {
-            ui.rect(199., y + 4., 100., 26., 10., 0x20ffffff);
+            ui.rect(199., y + 2., 100., 26., 10., 0x20ffffff);
             ui.button(
                 "s:calm",
                 199.,
-                y + 4.,
+                y + 2.,
                 100.,
                 26.,
                 10.,
@@ -660,7 +696,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
             );
             ui.center(
                 199.,
-                y + 4.,
+                y + 2.,
                 100.,
                 26.,
                 if o.calm {
@@ -672,13 +708,22 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
                 if on { ui.accent } else { GREY },
                 600,
             );
-            ui.button("s:motion", 300., y, 54., 34., 12., tip);
+            ui.button("s:motion", 300., y, 54., 30., 12., tip);
         }
-        ui.icon(12., y, 25., 34., icon, 15., 0xffc5c6d3);
-        ui.text(44., y, 257., 34., label, 13.3, WHITE, 400);
+        ui.icon(12., y, 25., 30., icon, 15., 0xffc5c6d3);
+        ui.text(
+            44.,
+            y,
+            if id == "s:motion" { 154. } else { 257. },
+            30.,
+            label,
+            13.3,
+            WHITE,
+            400,
+        );
         ui.rect(
             307.,
-            y + 7.,
+            y + 5.,
             36.,
             20.,
             10.,
@@ -686,7 +731,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
         );
         ui.rect(
             if on { 326. } else { 310. },
-            y + 10.,
+            y + 8.,
             14.,
             14.,
             7.,
@@ -720,11 +765,11 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .enumerate()
     {
         let x = 122. * i as f32;
-        ui.rect(x, 505., 116., 44., 15., CARD);
-        ui.button(id, x, 505., 116., 44., 15., tip);
+        ui.rect(x, 511., 116., 44., 15., CARD);
+        ui.button(id, x, 511., 116., 44., 15., tip);
         let x = x + 10.;
-        ui.icon(x, 505., 24., 44., g, 15., c);
-        ui.text(x + 27., 505., 77., 44., label, 13., c, 500);
+        ui.icon(x, 511., 24., 44., g, 15., c);
+        ui.text(x + 27., 511., 77., 44., label, 13., c, 500);
     }
 }
 pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {
@@ -750,6 +795,7 @@ pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {
         } else {
             labels[idx]
         };
+        let key = tr(key);
         let w = 18. + (key.chars().count() as f32) * 6.45;
         ui.text(19., y, 217., 35., title, 13.4, WHITE, 400);
         ui.rect(ui.width - 18. - w, y + 6., w, 23., 7., 0xff313139);

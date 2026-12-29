@@ -88,6 +88,11 @@ pub struct Bar {
     pub devices: crate::devices::Devices,
     pub link_page: crate::quick::Link,
     pub radio_choice: crate::quick::RadioChoice,
+    pub spaces: crate::workspaces::Spaces,
+    pub pointer_confirm: bool,
+    pub pointer_state: crate::pointers::scheme::Status,
+    pub desktop_menu: Option<crate::desktop_menu::DesktopMenu>,
+    pub gallery: crate::themes::Gallery,
     pub themes: crate::themes::Editor,
     pub notices: crate::notices::Center,
     pub routing: crate::routing::Routing,
@@ -112,6 +117,7 @@ pub struct Bar {
     pub redraw: bool,
     pub running: bool,
     pub visible: bool,
+    pub secondary_visible: bool,
     pub visibility: crate::visibility::Visibility,
     pub external: HWND,
     pub previous_window: Option<(HWND, u32)>,
@@ -197,6 +203,11 @@ impl Bar {
             devices: crate::devices::Devices::new(safe),
             link_page: Default::default(),
             radio_choice: Default::default(),
+            spaces: crate::workspaces::Spaces::new(&data, safe || offline),
+            pointer_confirm: false,
+            pointer_state: Default::default(),
+            desktop_menu: None,
+            gallery: Default::default(),
             themes: Default::default(),
             notices: crate::notices::Center::new(safe),
             routing: Default::default(),
@@ -230,6 +241,7 @@ impl Bar {
             redraw: true,
             running: true,
             visible: true,
+            secondary_visible: false,
             visibility: Default::default(),
             external: unsafe { GetForegroundWindow() },
             previous_window: None,
@@ -297,7 +309,11 @@ impl Bar {
         [
             self.dock_start() + 7. + self.apps.width(),
             254.,
-            195.,
+            if self.cfg.islands {
+                crate::islands::WIDTH
+            } else {
+                195.
+            },
             views::date_width(&self.cfg, &self.planner.timer_label()),
         ]
     }
@@ -306,6 +322,7 @@ impl Bar {
             screen: self.screen.logical(),
             widths: self.widths(),
             bottom: self.cfg.bottom,
+            islands: self.cfg.islands,
             compact: self.cfg.compact,
             left: self.cfg.taskbar.left,
             flat: self.cfg.flat,
@@ -317,15 +334,12 @@ impl Bar {
     }
     pub(crate) fn target_row(&self) -> Row {
         let mut row = self.geometry().row();
-        for p in &mut row {
-            p.bottom = (p.bottom * self.screen.dpi).round() / self.screen.dpi;
-        }
-        row[APPS] = row[APPS].aligned(self.screen.dpi);
-        if self.expanded() != Some(MUSIC) {
-            row[MUSIC] = row[MUSIC].aligned(self.screen.dpi);
-        }
-        if self.page == "tray" {
-            row[CONTROL] = row[CONTROL].aligned(self.screen.dpi);
+        for (i, p) in row.iter_mut().enumerate() {
+            if i == APPS || self.expanded() != Some(i) || self.page == "tray" {
+                *p = p.aligned(self.screen.dpi);
+            } else {
+                p.bottom = (p.bottom * self.screen.dpi).round() / self.screen.dpi;
+            }
         }
         row
     }
@@ -351,8 +365,8 @@ impl Bar {
     pub fn reposition(&mut self, ms: u64, force: bool) {
         let now = Instant::now();
         let target = self.target_row();
-        for i in [APPS, MUSIC] {
-            if self.motion.to[i].w != target[i].w || self.motion.to[i].h != target[i].h {
+        for (i, p) in target.iter().enumerate() {
+            if self.motion.to[i].w != p.w || self.motion.to[i].h != p.h {
                 self.dirty(i);
             }
         }
@@ -570,6 +584,13 @@ impl Bar {
                 self.tray.open(self.tx.clone());
             }
         }
+        self.pointer_confirm = false;
+        if id == "gallery" {
+            self.gallery.open();
+        }
+        if id == "spaces" {
+            self.spaces.open();
+        }
         if id == "themes" {
             self.themes.open(&self.cfg);
         }
@@ -671,9 +692,18 @@ impl Bar {
             return;
         }
         let (sw, sh) = self.screen.logical();
-        let width = (message.chars().count() as f32 * 7.0 + 30.).clamp(90., (sw - 30.).min(670.));
+        let message = if sticky {
+            crate::i18n::tr(message)
+        } else {
+            message
+        };
+        let ems: f32 = message
+            .chars()
+            .map(|c| if c >= '\u{2e80}' { 13. } else { 7. })
+            .sum();
+        let width = (ems + 30.).clamp(90., (sw - 30.).min(670.));
         let mut ui = Ui::new(width, 34., self.cfg.color());
-        ui.center(10., 0., width - 20., 34., message, 12.6, WHITE, 500);
+        ui.raw_center(10., 0., width - 20., 34., message, 12.6, WHITE, 500);
         let mut x = if sticky {
             (sw - width) / 2.
         } else {
@@ -737,6 +767,7 @@ impl Bar {
             keys.enable(!yes && self.cfg.start_key);
         }
         self.visible = !yes;
+        self.apply_personal();
         if yes {
             self.toast("Панель Windows на 16 секунд   ·   Ctrl + Alt + F10 для возврата");
         } else {

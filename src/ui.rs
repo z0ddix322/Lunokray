@@ -179,6 +179,19 @@ impl Ui {
         c: u32,
         weight: u16,
     ) {
+        self.raw_text(x, y, w, h, crate::i18n::tr(s), size, c, weight);
+    }
+    pub fn raw_text(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        s: &str,
+        size: f32,
+        c: u32,
+        weight: u16,
+    ) {
         self.ops.push(Draw::Text(
             Rect::new(x, y, w, h),
             s.to_string(),
@@ -190,6 +203,19 @@ impl Ui {
         ));
     }
     pub fn center(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        s: &str,
+        size: f32,
+        c: u32,
+        weight: u16,
+    ) {
+        self.raw_center(x, y, w, h, crate::i18n::tr(s), size, c, weight);
+    }
+    pub fn raw_center(
         &mut self,
         x: f32,
         y: f32,
@@ -249,6 +275,9 @@ impl Ui {
     }
 
     pub fn hit(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32, tip: &str) -> bool {
+        self.raw_hit(id, x, y, w, h, crate::i18n::tr(tip))
+    }
+    pub fn raw_hit(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32, tip: &str) -> bool {
         self.hits.push(Hit {
             id: id.into(),
             rect: Rect::new(x, y, w, h),
@@ -257,7 +286,19 @@ impl Ui {
         self.hover == id
     }
     pub fn button(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32, r: f32, tip: &str) -> bool {
-        let over = self.hit(id, x, y, w, h, tip);
+        self.raw_button(id, x, y, w, h, r, crate::i18n::tr(tip))
+    }
+    pub fn raw_button(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        tip: &str,
+    ) -> bool {
+        let over = self.raw_hit(id, x, y, w, h, tip);
         if self.pressed == id || over {
             self.rect(
                 x,
@@ -290,7 +331,7 @@ impl Ui {
             Rect::new(x, y, w, h),
             id.into(),
             value.into(),
-            placeholder.into(),
+            crate::i18n::tr(placeholder).into(),
             multiline,
         ));
     }

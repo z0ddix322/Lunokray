@@ -289,10 +289,10 @@ impl Apps {
                     },
                 );
             }
-            ui.button(&b.id(&self.groups), x, 0., width, 44., 10., name);
+            ui.raw_button(&b.id(&self.groups), x, 0., width, 44., 10., name);
             self.photo(ui, &g.app, x + 5.5, 8., 26.);
             if width > 57. {
-                ui.text(
+                ui.raw_text(
                     x + 36.,
                     0.,
                     width - 42.,

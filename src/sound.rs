@@ -221,7 +221,13 @@ fn adjust_session(device: &IMMDevice, pid: u32, delta: i32, tx: &Sender<Update>)
         }
     }
     match result {
-        Some(n) => note(tx, format!("Громкость приложения  {n} %")),
+        Some(n) => note(
+            tx,
+            format!(
+                "{}  {n} %",
+                crate::i18n::pick("Громкость приложения", "App volume", "应用音量")
+            ),
+        ),
         None => note(tx, "У приложения нет звукового сеанса"),
     }
     Ok(())
@@ -454,14 +460,14 @@ impl Track {
             previous: v.can_previous,
             next: v.can_next,
             title: if title.is_empty() {
-                "Видеофайл".into()
+                crate::i18n::tr("Видеофайл").into()
             } else {
                 title
             },
             artist: match (v.playing, v.pip) {
-                (false, _) => "Пауза",
-                (true, true) => "Мини-плеер",
-                _ => "Видео",
+                (false, _) => crate::i18n::tr("На паузе"),
+                (true, true) => crate::i18n::tr("Мини-плеер"),
+                _ => crate::i18n::tr("Видео"),
             }
             .into(),
             playing: v.playing,
@@ -522,9 +528,9 @@ impl Track {
     }
     fn caption(&self) -> &str {
         if !self.active {
-            "Медиа"
+            crate::i18n::tr("Медиа")
         } else if self.title.is_empty() {
-            "Медиаплеер"
+            crate::i18n::tr("Медиаплеер")
         } else {
             &self.title
         }
@@ -1990,7 +1996,7 @@ fn title_width(text: &str) -> f32 {
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 13.1,
-                w!("ru-RU"),
+                crate::i18n::pick(w!("ru-RU"), w!("en-US"), w!("zh-CN")),
             )?;
             let layout =
                 f.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &font, 8192., 36.)?;
@@ -2153,7 +2159,7 @@ impl Sound {
             previous: transport_icon(true, true),
             next: transport_icon(true, false),
             play: transport_icon(false, false),
-            title_width: title_width("Медиа"),
+            title_width: title_width(crate::i18n::tr("Медиа")),
             seek: None,
         }
     }
@@ -2192,8 +2198,8 @@ impl Sound {
             preview: true,
             video: Some(false),
             active: true,
-            title: "Ночная дорога".into(),
-            artist: "Демо Лунокрая".into(),
+            title: crate::i18n::tr("Ночная дорога").into(),
+            artist: crate::i18n::tr("Демо Лунокрая").into(),
             playing: true,
             can_play: true,
             toggle: true,
@@ -2315,6 +2321,14 @@ impl Sound {
     pub fn playing(&self) -> bool {
         self.track.playing
     }
+    pub fn sample_meter(&mut self, now: Instant, enabled: bool) {
+        self.meter.heights(
+            &self.audio,
+            &self.state,
+            enabled && self.track.playing && !self.track.preview,
+            now,
+        );
+    }
     // The browser PiP picker always refers to the external Windows session.
     pub fn source_app(&self) -> &str {
         &self.external.source_app
@@ -2405,7 +2419,7 @@ impl Sound {
         let artist = if t.active {
             &t.artist
         } else {
-            "В ожидании"
+            crate::i18n::tr("В ожидании")
         };
         let max = if !hover {
             167.
@@ -2414,7 +2428,7 @@ impl Sound {
         } else {
             124. - shift
         };
-        ui.text(46., 0., max, 44., title, 13.1, 0xffffffff, 600);
+        ui.raw_text(46., 0., max, 44., title, 13.1, 0xffffffff, 600);
         if hover {
             if t.local_handle != 0 {
                 glyph(
@@ -2547,7 +2561,7 @@ impl Sound {
         } else {
             let rest = 159. - self.title_width;
             if rest >= 32. && !artist.is_empty() {
-                ui.text(
+                ui.raw_text(
                     53. + self.title_width,
                     0.,
                     rest,
@@ -2561,12 +2575,12 @@ impl Sound {
             if browser {
                 return;
             }
-            let heights = self.meter.heights(
-                &self.audio,
-                &self.state,
-                t.playing && !t.preview && ui.motion,
-                Instant::now(),
-            );
+            let heights = self.meter.values(t.playing, t.preview);
+            let ink = if t.playing && t.cover.is_none() && t.local_handle == 0 {
+                0xffff9055
+            } else {
+                ui.accent
+            };
             for (i, height) in heights.into_iter().enumerate() {
                 ui.rect(
                     222.35 + i as f32 * 5.2,
@@ -2574,7 +2588,7 @@ impl Sound {
                     2.7,
                     height,
                     1.35,
-                    ui.accent,
+                    ink,
                 );
             }
         }
@@ -2627,7 +2641,7 @@ impl Sound {
                 glyph(ui, id, x, -2., 34., 34., icon, 15., tip, true, WHITE);
             }
         }
-        ui.text(
+        ui.raw_text(
             20.,
             239.,
             308.,
@@ -2635,31 +2649,31 @@ impl Sound {
             if t.active {
                 t.caption()
             } else {
-                "Музыка и видео"
+                crate::i18n::tr("Музыка и видео")
             },
             if music { 23. } else { 22. },
             0xffffffff,
             600,
         );
         let artist = if !t.active {
-            "Выберите файл или видео из браузера"
+            crate::i18n::tr("Выберите файл или видео из браузера")
         } else if t.local_handle != 0 {
-            match (t.playing, t.in_mini) {
+            crate::i18n::tr(match (t.playing, t.in_mini) {
                 (true, true) => "Видео с компьютера  ·  Мини-плеер",
                 (true, false) => "Видео с компьютера  ·  Воспроизведение",
                 (false, true) => "Мини-плеер  ·  Пауза",
                 (false, false) => "Видео с компьютера  ·  Пауза",
-            }
+            })
         } else if t.artist.is_empty() {
-            if t.playing {
+            crate::i18n::tr(if t.playing {
                 "Воспроизведение"
             } else {
-                "Пауза"
-            }
+                "На паузе"
+            })
         } else {
             &t.artist
         };
-        ui.text(20., 272., 308., 24., artist, 14.5, 0xcfffffff, 400);
+        ui.raw_text(20., 272., 308., 24., artist, 14.5, 0xcfffffff, 400);
         if t.active {
             let pos = if t.duration > 0. {
                 elapsed / t.duration

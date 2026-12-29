@@ -46,6 +46,10 @@ impl BrowserWindow {
             " - Firefox",
             " — Яндекс Браузер",
             " - Яндекс Браузер",
+            " - Yandex Browser",
+            " — Yandex Browser",
+            " - Yandex 浏览器",
+            " - 谷歌浏览器",
             " - Brave",
             " - Opera",
             " - Vivaldi",
@@ -357,7 +361,11 @@ unsafe extern "system" fn enumerate(h: HWND, p: LPARAM) -> windows_core::BOOL {
         let title = String::from_utf16_lossy(&title[..n]);
         if matches!(
             title.to_lowercase().as_str(),
-            "picture in picture" | "picture-in-picture" | "картинка в картинке"
+            "picture in picture"
+                | "picture-in-picture"
+                | "картинка в картинке"
+                | "画中画"
+                | "画中画模式"
         ) || GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0
             && !title.to_lowercase().contains(&name.to_lowercase())
         {
@@ -388,6 +396,20 @@ mod tests {
             name: "Google Chrome",
         }
     }
+    #[test]
+    fn multilingual_browser_suffixes_leave_user_caption_intact() {
+        let mut window = host(4, 12, "");
+        for suffix in [
+            " - Yandex Browser",
+            " — Яндекс Браузер",
+            " - Yandex 浏览器",
+            " - 谷歌浏览器",
+        ] {
+            window.title = format!("Звук / 音乐{suffix}");
+            assert_eq!(window.tab(), "Звук / 音乐");
+        }
+    }
+
     fn session(title: &str, source: &str) -> BrowserMedia {
         BrowserMedia {
             source: source.into(),

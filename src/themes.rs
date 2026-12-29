@@ -9,6 +9,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod gallery;
+pub(crate) use gallery::Gallery;
 
 const BLOCKS: [&str; 4] = ["block.apps", "block.media", "block.system", "block.clock"];
 const SCOPES: [&str; 5] = ["Все", "Пуск", "Медиа", "Система", "Часы"];
@@ -76,7 +78,7 @@ impl Selection {
     }
     fn pick(&self, group: usize, page: &str) -> Choice {
         let key = match page {
-            "themes" | "style" | "wallfiles" | "hotkeys" => "look",
+            "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "gallery" => "look",
             "notices_access" => "notices",
             p => p,
         };

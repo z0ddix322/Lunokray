@@ -27,10 +27,11 @@ impl Bar {
         }
     }
     fn quick_panels(&mut self, now: Instant) {
-        if self
-            .devices
-            .tick(self.screen, crate::quick::device_page(self.page))
-        {
+        if self.devices.tick_with_strip(
+            self.screen,
+            crate::quick::device_page(self.page),
+            self.cfg.islands && (self.visible || self.secondary_visible),
+        ) {
             self.dirty(CONTROL)
         }
         if self.safe {
@@ -249,6 +250,9 @@ impl Bar {
             now,
             self.cfg.motion && !self.safe && self.pause_until.is_none(),
         );
+        if self.page == "gallery" && self.gallery.advance(now) {
+            self.dirty(CONTROL);
+        }
         let composing = self.motion.moving(now) && self.first_frame.is_none();
         if now >= self.next_poll {
             self.next_poll = after(now, if self.page.is_empty() { 75 } else { 42 });
@@ -262,6 +266,14 @@ impl Bar {
         self.update_visibility(now);
         if now >= self.next_tick {
             self.next_tick = after(now, 225);
+            // A Shell provider can fail asynchronously during warm-up.
+            // Keep the setting accurate and allow a fresh attempt.
+            if self.desktop_menu.as_ref().is_some_and(|m| m.stopped()) {
+                self.desktop_menu = None;
+                self.cfg.desktop_menu = false;
+                self.dirty(CONTROL);
+                self.toast(crate::i18n::tr("Сейчас доступно меню Windows"));
+            }
             if !self.safe
                 && (matches!(self.page, "look" | "style" | "wallfiles" | "themes")
                     || !self.page.is_empty() && self.cfg.themes.wants_wallpaper())
@@ -293,6 +305,13 @@ impl Bar {
                 self.ready_tray = !visible && owner == std::process::id();
             }
             if self.visible {
+                if self.page == "personal" && self.cfg.system_pointers {
+                    let state = crate::pointers::scheme::status(self.primary_hwnd);
+                    if self.pointer_state != state {
+                        self.pointer_state = state;
+                        self.dirty(CONTROL);
+                    }
+                }
                 let lang = system::locale(self.external);
                 if lang != self.lang {
                     self.lang = lang;
@@ -325,11 +344,15 @@ impl Bar {
             self.next_second = after(now, 1005 - (time.nanosecond() / 1_000_000) as u64);
         }
         if self.apps.poll() {
+            if self.page == "spaces" {
+                self.dirty(CONTROL);
+            }
             self.dirty(APPS);
             if self.page == "appmenu" {
                 self.dirty(4);
             }
         }
+        crate::workspaces::tick(self, now);
         if let Some(message) = self.apps.take_menu_error() {
             self.toast(message);
         }
@@ -341,12 +364,18 @@ impl Bar {
             self.reposition(155, false);
         }
         if now >= self.next_media
-            && self.visible
+            && (self.visible || self.secondary_visible)
             && self.sound.playing()
             && (self.page == "music" || self.pip.quick().is_none())
             && self.cfg.music
-            && (self.expanded() != Some(MUSIC) || self.page == "music")
+            && (self.expanded() != Some(MUSIC) || self.page == "music" || self.secondary_visible)
         {
+            self.sound.sample_meter(
+                now,
+                self.cfg.motion
+                    && self.pip.quick().is_none()
+                    && (self.expanded() != Some(MUSIC) || self.secondary_visible),
+            );
             self.next_media = after(
                 now,
                 if self.cfg.motion {

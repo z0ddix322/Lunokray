@@ -21,7 +21,7 @@ pub enum Link {
     Lock,
 }
 pub fn device_page(page: &str) -> bool {
-    matches!(page, "controls" | "links" | "quick_power")
+    matches!(page, "controls" | "links" | "quick_power" | "gallery")
 }
 fn clean(label: &str) -> String {
     label
@@ -40,17 +40,17 @@ pub fn network(d: &State, st: &Status) -> (String, String) {
             .map(clean)
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Wi-Fi".into());
-        let mut detail = if d.ssid.is_some() {
+        let mut detail = crate::i18n::tr(if d.ssid.is_some() {
             "Wi-Fi"
         } else if st.connected {
             "Подключено"
         } else {
             "Параметры подключения"
-        }
+        })
         .to_owned();
         if let Some(band) = d.band {
             detail.push_str("  ·  ");
-            detail.push_str(band)
+            detail.push_str(crate::i18n::tr(band))
         }
         (name, detail)
     } else if st.connected {
@@ -88,7 +88,7 @@ fn tile(ui: &mut Ui, y: f32, id: &str, g: &str, title: &str, detail: &str) {
     ui.text(50., y + 27., ui.width - 84., 19., detail, 12., GREY, 400);
     ui.icon(ui.width - 35., y, 30., 53., "\u{e76c}", 12., GREY);
 }
-fn battery(d: &State) -> (String, &'static str) {
+pub(crate) fn battery(d: &State) -> (String, &'static str) {
     if d.battery == Some(false) {
         return ("От сети".into(), "Аккумулятора нет");
     }
@@ -312,7 +312,25 @@ impl Bar {
             22.,
             INK,
         );
-        ui.text(80., 59., 254., 30., &name, 16., WHITE, 600);
+        let real_name = if network_page {
+            d.wifi == Some(true) && d.ssid.is_some()
+        } else {
+            d.headset.is_some()
+        };
+        ui.raw_text(
+            80.,
+            59.,
+            254.,
+            30.,
+            if real_name {
+                &name
+            } else {
+                crate::i18n::tr(&name)
+            },
+            16.,
+            WHITE,
+            600,
+        );
         ui.text(80., 90., 254., 25., &details, 13., GREY, 400);
         let current = self.radio_status();
         let pending = self.radio_choice.pending;
@@ -323,10 +341,12 @@ impl Bar {
             } else {
                 "Включить"
             };
+            let action = crate::i18n::tr(action);
+            let label = crate::i18n::tr(label);
             let text = if pending {
                 "Проверка…".to_string()
             } else if confirm {
-                format!("Подтвердить · {action}")
+                format!("{} · {action}", crate::i18n::tr("Подтвердить"))
             } else {
                 format!("{action} {label}")
             };
@@ -492,9 +512,7 @@ impl Bar {
                 Kind::Wheel(steps) => {
                     Some((i32::from(current) + steps.clamp(-5, 5) * 3).clamp(0, 100))
                 }
-                Kind::Down | Kind::Drag | Kind::Up if id == "s:light" => {
-                    crate::input::dial_value(e)
-                }
+                Kind::Down | Kind::Drag | Kind::Up if id == "s:light" => self.control_level(e),
                 Kind::Down | Kind::Drag | Kind::Up => {
                     Some(((e.x - 7.) * 100. / 228.).round().clamp(0., 100.) as i32)
                 }

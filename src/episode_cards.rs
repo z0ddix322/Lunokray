@@ -22,8 +22,11 @@ fn card_class(classes: &str) -> Option<bool> {
 }
 fn card_number(label: &str) -> Option<u32> {
     let s = label.trim();
+    if s.starts_with('第') {
+        return chinese_episode(s.strip_suffix(" #2").unwrap_or(s).trim_end());
+    }
     let mut iter = s.split_whitespace();
-    if iter.next()?.to_lowercase() != "серия" {
+    if !matches!(iter.next()?.to_lowercase().as_str(), "серия" | "episode") {
         return None;
     }
     let digits = iter.next()?;
@@ -485,6 +488,11 @@ mod tests {
         for (s, n) in [
             ("Серия 12", Some(12)),
             ("Серия 3 #2", Some(3)),
+            ("Episode 3 #2", Some(3)),
+            ("第 3 集 #2", Some(3)),
+            ("第15集", Some(15)),
+            ("第1季 第3集", None),
+            ("第1集 广告", None),
             ("Серия 1.5", None),
             ("Серия 2 сезон 1", None),
             ("#2", None),

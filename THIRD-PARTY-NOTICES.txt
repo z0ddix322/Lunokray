@@ -1,4 +1,4 @@
-Lunokray 2.7.0 / Third-party notices
+Lunokray 2.8.0 / Third-party notices
 The following notices cover the listed dependencies only.
 
 ===================================================================

@@ -186,7 +186,7 @@ impl Bar {
         }
         if button == 0
             && matches!(t.id.as_str(), "s:dial" | "s:light")
-            && dial_value(&t.event(x, y, Kind::Down)).is_none()
+            && self.control_level(&t.event(x, y, Kind::Down)).is_none()
         {
             return;
         }
@@ -585,6 +585,19 @@ impl Bar {
         if self.page.is_empty() {
             return false;
         }
+        if self.page == "gallery" && !ctrl && matches!(k, 37 | 39 | 13) {
+            return self.gallery_event(&Event {
+                id: match k {
+                    37 => "gallery:prev",
+                    39 => "gallery:next",
+                    _ => "gallery:open",
+                }
+                .into(),
+                kind: Kind::Click,
+                x: 0.,
+                y: 0.,
+            });
+        }
         if self.page == "themes" && self.themes.catalogue_key(k, &self.cfg) {
             self.dirty(CONTROL);
             return true;
@@ -604,6 +617,9 @@ impl Bar {
                     y: 0.,
                 },
             );
+            return true;
+        }
+        if self.page == "spaces" && matches!(k, 13 | 27) && crate::workspaces::key(self, k) {
             return true;
         }
         if k == 27 && !self.is_apps() {

@@ -67,7 +67,7 @@ impl Bar {
         self.dirty(CONTROL);
         self.dirty(MUSIC);
         if !matches!(self.page, "controls" | "music" | "outputs") {
-            self.toast(&format!("Громкость   {vol} %"));
+            self.toast(&format!("{}   {vol} %", crate::i18n::tr("Громкость")));
         }
     }
     fn mute(&mut self) {
@@ -253,6 +253,14 @@ impl Bar {
         {
             return;
         }
+        if (self.page == "spaces" && crate::workspaces::event(self, &event))
+            || (self.page == "personal" && self.personal_event(&event))
+        {
+            return;
+        }
+        if self.page == "gallery" && index == CONTROL && self.gallery_event(&event) {
+            return;
+        }
         if self.taskbar_event(&event) {
             return;
         }
@@ -362,7 +370,7 @@ impl Bar {
             if self.safe || !self.sound.volume_input(&event.kind) {
                 return;
             }
-            let Some(vol) = crate::input::dial_value(&event) else {
+            let Some(vol) = self.control_level(&event) else {
                 return;
             };
             self.sound.set_volume(vol);
@@ -393,6 +401,9 @@ impl Bar {
             }
             "s:notes" => self.toggle("notes"),
             "s:calc" => self.toggle("calc"),
+            "s:spaces" => self.toggle("spaces"),
+            "s:personal" => self.toggle("personal"),
+            "s:gallery" => self.toggle("gallery"),
             "s:hub" => self.toggle("hub"),
             "s:controls" => self.toggle("controls"),
             "s:speaker" => self.toggle("outputs"),
@@ -435,7 +446,15 @@ impl Bar {
     pub fn hotkey(&mut self, id: usize) {
         if let Some(key) = crate::keys::taskbar(id) {
             if self.cfg.start_key && !self.safe && self.pause_until.is_none() {
-                self.dock_hotkey(key);
+                if let crate::keys::Taskbar::Slot(i @ 0..=8, crate::keys::SlotAction::Menu) = key
+                    && self.spaces.configured(i + 1)
+                    && self.press.is_none()
+                {
+                    self.end_dock_focus(false);
+                    crate::workspaces::activate(self, i + 1);
+                } else {
+                    self.dock_hotkey(key);
+                }
             }
             return;
         }

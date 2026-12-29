@@ -8,7 +8,7 @@ use crate::{
     graphics::{Layer, Renderer},
     layout::*,
     shell::{self, Screen},
-    ui::{INK, Ui},
+    ui::Ui,
 };
 use std::time::{Duration, Instant};
 use windows::{
@@ -66,10 +66,7 @@ impl View {
         layout.reserve = self.screen.reserved;
         let mut row = layout.row();
         for p in &mut row {
-            p.bottom = (p.bottom * self.screen.dpi).round() / self.screen.dpi;
-        }
-        for i in [APPS, MUSIC] {
-            row[i] = row[i].aligned(self.screen.dpi);
+            *p = p.aligned(self.screen.dpi);
         }
         let material = self.renderer.set_glass(bar.cfg.material(), bar.cfg.color());
         let full = force || material || visible != self.visible || self.row != row;
@@ -101,12 +98,11 @@ impl View {
                     self.dirty &= !(1 << i);
                     continue;
                 }
-                self.layers[i] = Some(self.renderer.texture_for(
-                    ui,
-                    0.,
-                    &mut editor,
-                    matches!(i, APPS | MUSIC).then_some(row[i]),
-                )?);
+                self.layers[i] =
+                    Some(
+                        self.renderer
+                            .texture_for(ui, 0., &mut editor, Some(row[i]))?,
+                    );
             }
         }
         if !full && self.dirty == 0 && !moving {
@@ -132,7 +128,7 @@ impl View {
             for (&p, layer) in row.iter().zip(&self.layers) {
                 if let Some(l) = layer {
                     let p = self.visibility.translated(p, self.screen);
-                    self.renderer.backdrop(p, INK);
+                    self.renderer.bar_backdrop(p, false, bar.cfg.islands);
                     self.renderer.composite(&l.bmp, p, 1.)?;
                 }
             }
@@ -399,6 +395,7 @@ impl Displays {
                 break;
             }
         }
+        bar.secondary_visible = self.others.iter().any(|v| v.visible);
         if !bar.safe {
             self.refresh_drops(bar);
             let enabled = |visible: bool, v: &crate::visibility::Visibility| {
@@ -442,8 +439,10 @@ impl Displays {
             }
             return Ok(true);
         }
-        let command = matches!(m.message, WM_HOTKEY | shell::OPEN_WIN | shell::REQUEST)
-            && m.hwnd == bar.primary_hwnd;
+        let command = matches!(
+            m.message,
+            WM_HOTKEY | shell::OPEN_WIN | shell::REQUEST | crate::OPEN_LOOK
+        ) && m.hwnd == bar.primary_hwnd;
         if !self.others.is_empty() {
             if command && m.message != shell::REQUEST && bar.page.is_empty() && bar.press.is_none()
             {

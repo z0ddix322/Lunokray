@@ -397,7 +397,11 @@ impl Apps {
             return "Закреплено, но позицию сохранить не удалось".into();
         }
         if apps.len() < total || apps.len() > 1 {
-            format!("Закреплено {} из {total}", apps.len())
+            crate::i18n::pick(
+                format!("Закреплено {} из {total}", apps.len()),
+                format!("Pinned {} of {total}", apps.len()),
+                format!("已固定 {} 项，共 {total} 项", apps.len()),
+            )
         } else if changes > 0 {
             "Закреплено на панели".into()
         } else {

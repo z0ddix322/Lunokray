@@ -8,6 +8,11 @@ pub const COLORS: [u32; 8] = [
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Config {
+    pub language: crate::i18n::Language,
+    pub islands: bool,
+    pub desktop_menu: bool,
+    pub custom_pointers: bool,
+    pub system_pointers: bool,
     pub taskbar: crate::taskbar::Options,
     pub order: [String; 4],
     pub accent: usize,
@@ -40,6 +45,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Default::default(),
+            islands: true,
+            desktop_menu: false,
+            custom_pointers: true,
+            system_pointers: false,
             taskbar: Default::default(),
             order: IDS.map(String::from),
             accent: 0,
@@ -152,7 +162,13 @@ fn programs() -> PathBuf {
         .join("Microsoft/Windows/Start Menu/Programs")
 }
 fn startup() -> PathBuf {
-    programs().join("Startup/Лунокрай.lnk")
+    let dir = programs().join("Startup");
+    let previous = dir.join("Лунокрай.lnk");
+    if previous.is_file() {
+        previous
+    } else {
+        dir.join("Lunokray.lnk")
+    }
 }
 pub fn auto() -> bool {
     startup().is_file()
@@ -164,7 +180,7 @@ pub fn toggle_auto(dir: &Path) -> std::io::Result<()> {
     };
     use windows::core::{HSTRING, Interface};
     if auto() {
-        return fs::rename(startup(), dir.join("Автозапуск.lnk"));
+        return fs::rename(startup(), dir.join("Startup.lnk"));
     }
     // Portable builds have no installer or Start Menu shortcut. Always point
     // to the current binary, including after a user moves or upgrades it.

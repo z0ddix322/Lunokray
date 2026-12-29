@@ -1,5 +1,9 @@
 //! Only explicit opt-in can request or enumerate Windows notifications.
 //! No notification content in logs, settings, clipboard or files. Dismissal is local.
+use crate::i18n::{
+    planner::{columns, date_pattern},
+    tr,
+};
 use crate::{bar::Bar, config::Config, layout::CONTROL, ui::*, views::header};
 use chrono::{DateTime, Local};
 use std::{
@@ -50,6 +54,20 @@ impl Item {
     fn win(&self) -> bool {
         matches!(self.key, Key::Win(..))
     }
+    fn source_label(&self) -> &str {
+        if self.win() {
+            &self.source
+        } else {
+            tr(&self.source)
+        }
+    }
+    fn title_label(&self) -> &str {
+        if self.title.is_empty() {
+            tr("Новое уведомление")
+        } else {
+            &self.title
+        }
+    }
     fn time(&self) -> String {
         let Some(t) = DateTime::from_timestamp_millis(self.at) else {
             return String::new();
@@ -58,7 +76,7 @@ impl Item {
         t.format(if t.date_naive() == Local::now().date_naive() {
             "%H:%M"
         } else {
-            "%d.%m"
+            date_pattern()
         })
         .to_string()
     }
@@ -119,7 +137,7 @@ fn decode(n: UserNotification) -> Option<Item> {
         .filter_map(|line| line.Text().ok())
         .map(|s| short(&s.to_string(), 260))
         .filter(|s| !s.is_empty());
-    let title = lines.next().unwrap_or_else(|| "Новое уведомление".into());
+    let title = lines.next().unwrap_or_default();
     let detail = short(&lines.collect::<Vec<_>>().join("  ·  "), 440);
     Some(Item {
         key: Key::Win(id, time),
@@ -166,9 +184,9 @@ impl Center {
         if demo {
             c.local(
                 Alarm::Calendar(Local::now().date_naive()),
-                "Прогулка в парке в 18:30".into(),
+                tr("Прогулка в парке в 18:30").into(),
             );
-            c.local(Alarm::Timer, "Таймер завершён  ·  25:00".into());
+            c.local(Alarm::Timer, format!("{}  ·  25:00", tr("Таймер завершён")));
         }
         c
     }
@@ -313,7 +331,11 @@ impl Center {
                     && banner.is_none()
                     && Local::now().timestamp_millis().abs_diff(item.at) < 15000
                 {
-                    banner = Some(format!("{}  ·  Новое уведомление", short(&item.source, 40)))
+                    banner = Some(format!(
+                        "{}  ·  {}",
+                        short(&item.source, 40),
+                        tr("Новое уведомление")
+                    ))
                 }
             }
             self.rows.push(item);
@@ -404,15 +426,24 @@ impl Center {
         {
             header(ui, "Уведомление", "notice:list");
             ui.rect(0., 47., 390., 373., 19., CARD);
-            ui.text(16., 61., 292., 28., &item.source, 16., ui.accent, 600);
+            ui.raw_text(
+                16.,
+                61.,
+                292.,
+                28.,
+                item.source_label(),
+                16.,
+                ui.accent,
+                600,
+            );
             ui.center(313., 61., 65., 28., &item.time(), 12.5, GREY, 500);
             let mut y = 101.;
             for (text, height, size, color) in [
-                (&item.title, 23., 15., WHITE),
+                (item.title_label(), 23., 15., WHITE),
                 (&item.detail, 21., 13.5, GREY),
             ] {
                 for line in wrapped(text, 34, ((404. - y) / height) as usize) {
-                    ui.text(16., y, 358., height, &line, size, color, 500);
+                    ui.raw_text(16., y, 358., height, &line, size, color, 500);
                     y += height
                 }
                 y += 7.;
@@ -509,9 +540,9 @@ impl Center {
         {
             let y = 81. + i as f32 * 86.;
             let info = if item.detail.is_empty() {
-                item.title.clone()
+                item.title_label().to_owned()
             } else {
-                format!("{} · {}", item.title, item.detail)
+                format!("{} · {}", item.title_label(), item.detail)
             };
             ui.rect(0., y, 390., 79., 17., CARD);
             let id = format!("notice:view:{}", item.token);
@@ -538,9 +569,18 @@ impl Center {
                 "Убрать только из «Лунокрая»",
             );
             ui.icon(347., y + 5., 37., 34., "\u{e8bb}", 12., GREY);
-            ui.text(15., y + 7., 247., 26., &item.source, 13., ui.accent, 600);
+            ui.raw_text(
+                15.,
+                y + 7.,
+                247.,
+                26.,
+                item.source_label(),
+                13.,
+                ui.accent,
+                600,
+            );
             ui.center(276., y + 7., 65., 26., &item.time(), 12., GREY, 500);
-            ui.text(15., y + 37., 355., 30., &info, 14.2, WHITE, 500);
+            ui.raw_text(15., y + 37., 355., 30., &info, 14.2, WHITE, 500);
         }
         if self.rows.is_empty() {
             button(
@@ -706,7 +746,7 @@ fn wrapped(text: &str, width: usize, lines: usize) -> Vec<String> {
     let mut line = String::new();
     let mut count = 0;
     for word in text.split_whitespace() {
-        let size = word.chars().count();
+        let size = word.chars().map(columns).sum::<usize>();
         if count > 0 && count + size + 1 > width {
             list.push(std::mem::take(&mut line));
             count = 0
@@ -716,12 +756,13 @@ fn wrapped(text: &str, width: usize, lines: usize) -> Vec<String> {
             count += 1;
         }
         for c in word.chars() {
-            if count == width {
+            let used = columns(c);
+            if count > 0 && count + used > width {
                 list.push(std::mem::take(&mut line));
                 count = 0
             }
             line.push(c);
-            count += 1;
+            count += used;
         }
     }
     if !line.is_empty() {
@@ -741,7 +782,7 @@ impl Bar {
         self.notices.local(alarm, message.clone());
         if self.page == "notices" {
             self.notices.read_page()
-        } else if self.cfg.notice_banners && self.visible {
+        } else if self.cfg.notice_banners && !self.spaces.muted() && self.visible {
             self.push_banner(source, &message)
         }
         self.dirty(CONTROL)
@@ -757,6 +798,7 @@ impl Bar {
         }
         if let Some(text) = banner
             && self.cfg.notice_banners
+            && !self.spaces.muted()
             && self.visible
             && self.page.is_empty()
             && self.pause_until.is_none()
@@ -925,6 +967,9 @@ mod tests {
         assert_eq!(parts.len(), 3);
         assert!(parts.iter().all(|l| l.chars().count() <= 6));
         assert!(parts[2].ends_with('…'));
+        assert_eq!(wrapped("明天开会", 4, 2), vec!["明天", "开会"]);
+        assert_eq!(wrapped("AB你好C", 4, 2), vec!["AB你", "好C"]);
+        assert_eq!(wrapped("ABC天气", 4, 2), vec!["ABC", "天气"]);
     }
     #[test]
     #[ignore = "read-only capability status, no content and no request"]

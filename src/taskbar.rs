@@ -260,7 +260,9 @@ impl Bar {
             "s:controls" if o.system_quick && !self.safe && self.page.is_empty() => {
                 self.shell_gesture(0x41)
             }
-            "s:notices" if o.system_notices && !self.safe && self.page.is_empty() => {
+            "s:notices"
+                if o.system_notices && !self.safe && matches!(self.page, "" | "controls") =>
+            {
                 self.shell_gesture(0x4e)
             }
             _ if self.page == "taskbar" => {

@@ -16,6 +16,9 @@ const HEIGHT: f32 = 41.;
 const CLASS: windows::core::PCWSTR = w!("Orbita.Episodes.Float.1");
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::pointers::client_message(h, msg, wp, lp, "button") {
+        return LRESULT(1);
+    }
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as _),
         WM_ERASEBKGND | WM_CLOSE => LRESULT(1),
@@ -85,7 +88,11 @@ impl Floating {
             let h = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS,
-                w!("Лунокрай · Серии"),
+                crate::i18n::pick(
+                    w!("Лунокрай · Серии"),
+                    w!("Lunokray · Episodes"),
+                    w!("Lunokray · 剧集"),
+                ),
                 WS_POPUP,
                 pos.x,
                 pos.y,

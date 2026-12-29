@@ -41,13 +41,13 @@ impl State {
         Self {
             brightness: Some(72),
             wifi: Some(true),
-            ssid: Some("Дом".into()),
+            ssid: Some(crate::i18n::pick("Дом", "Studio", "工作室").into()),
             band: Some("5 ГГц"),
             battery: Some(true),
             charge: Some(84),
             charging: Some(true),
             ac: Some(true),
-            headset: Some("Наушники".into()),
+            headset: Some(crate::i18n::pick("Наушники", "Headphones", "耳机").into()),
             headset_charge: Some(65),
             ..Self::default()
         }
@@ -195,16 +195,19 @@ impl Devices {
     /// Call on opening, on a screen change and from the regular UI tick.
     /// The closed state only drains outstanding work and expires cached data.
     pub fn tick(&mut self, screen: Screen, open: bool) -> bool {
+        self.tick_with_strip(screen, open, false)
+    }
+    pub fn tick_with_strip(&mut self, screen: Screen, open: bool, strip: bool) -> bool {
         self.open = open;
         if self.preview {
             self.screen = Some(screen.into());
             return false;
         }
-        if !open && self.screen.is_none() && self.status.is_none() {
+        if !open && !strip && self.screen.is_none() && self.status.is_none() {
             return false;
         }
         let now = Instant::now();
-        let mut changed = self.update_status(now);
+        let mut changed = self.update_status_for(now, strip);
         let bounds = screen.into();
         if open && self.screen != Some(bounds) {
             self.screen = Some(bounds);
@@ -288,7 +291,7 @@ impl Devices {
         }
     }
 
-    fn update_status(&mut self, now: Instant) -> bool {
+    fn update_status_for(&mut self, now: Instant, strip: bool) -> bool {
         let mut changed = false;
         if let Some((started, result)) = self.status.as_mut().and_then(Worker::poll)
             && !self.refresh_status
@@ -301,7 +304,18 @@ impl Devices {
             self.status_at = None;
             changed |= self.state.replace_status(State::default());
         }
-        if self.open && (self.refresh_status || due(now, self.status_at, STATUS_PERIOD)) {
+        if (self.open || strip)
+            && (self.refresh_status
+                || due(
+                    now,
+                    self.status_at,
+                    if self.open {
+                        STATUS_PERIOD
+                    } else {
+                        Duration::from_secs(10)
+                    },
+                ))
+        {
             let worker = self
                 .status
                 .get_or_insert_with(|| Worker::new("devices", status::probe));
@@ -488,11 +502,11 @@ mod tests {
         d.status = Some(worker);
         d.open = true;
         d.state = State::preview();
-        d.update_status(Instant::now());
+        d.update_status_for(Instant::now(), false);
         assert!(requests.try_recv().is_ok());
         d.radio_changed(true);
         assert!(results.send(State::preview()).is_ok());
-        d.update_status(Instant::now());
+        d.update_status_for(Instant::now(), false);
         assert!(requests.try_recv().is_ok());
         assert_eq!(d.state.ssid, None);
         assert_eq!(d.state.band, None);

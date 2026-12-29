@@ -74,7 +74,7 @@ impl Failure {
         };
         Self::new(
             "Не удалось открыть видео",
-            format!("{}  ·  0x{:08X}", text, hr as u32),
+            format!("{}  ·  0x{:08X}", crate::i18n::tr(text), hr as u32),
         )
     }
 }
@@ -854,15 +854,15 @@ impl Video {
                 400,
             );
         }
-        ui.text(
+        ui.raw_text(
             tx,
             0.,
             (end - tx).max(1.),
             h,
             if self.pending.is_some() {
-                "Загрузка серии…"
+                crate::i18n::tr("Загрузка серии…")
             } else if self.notice.is_some() {
-                "Серия недоступна"
+                crate::i18n::tr("Серия недоступна")
             } else {
                 neighbor.as_deref().unwrap_or(&self.caption)
             },
@@ -1236,6 +1236,7 @@ impl Video {
             WHITE,
             600,
         );
+        let text = crate::i18n::tr(text);
         if compact && text.chars().count() > 42 {
             let split = text
                 .char_indices()
@@ -1486,10 +1487,7 @@ impl Video {
         self.end_pointer();
         self.publisher.touch();
         unsafe {
-            let _ = SetWindowTextW(
-                self.frame,
-                &HSTRING::from(format!("{}  ·  Лунокрай", self.caption)),
-            );
+            let _ = SetWindowTextW(self.frame, &HSTRING::from(window_title(&self.caption)));
         }
         self.loaded(play);
     }
@@ -1842,7 +1840,7 @@ impl Video {
             self.hover = now;
             self.redraw();
         }
-        if !self.hover.is_empty() {
+        if !crate::pointers::hover(self.frame, &self.hover, false) && !self.hover.is_empty() {
             unsafe {
                 if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
                     let _ = SetCursor(Some(cursor));
@@ -1895,6 +1893,9 @@ fn state<T>(frame: HWND, f: impl FnOnce(&mut Video) -> T) -> Option<T> {
     Some(result)
 }
 unsafe extern "system" fn view_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::pointers::message(h, msg, wp, lp) {
+        return LRESULT(1);
+    }
     unsafe {
         match msg {
             WM_ERASEBKGND => return LRESULT(1),
@@ -1938,6 +1939,9 @@ unsafe extern "system" fn view_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     }
 }
 unsafe extern "system" fn frame_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::pointers::message(h, msg, wp, lp) {
+        return LRESULT(1);
+    }
     unsafe {
         if matches!(
             msg,
@@ -2159,6 +2163,13 @@ fn create_frame(title: &str, pip: bool) -> Outcome<HWND> {
     }
 }
 
+fn window_title(caption: &str) -> String {
+    format!(
+        "{caption}  ·  {}",
+        crate::i18n::pick("Лунокрай", "Lunokray", "Lunokray")
+    )
+}
+
 fn run(path: &Path, pip: bool, mut after_tick: impl FnMut(&mut Video)) -> Outcome<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2167,8 +2178,8 @@ fn run(path: &Path, pip: bool, mut after_tick: impl FnMut(&mut Video)) -> Outcom
     let caption = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Видео".into());
-    let title = format!("{caption}  ·  Лунокрай");
+        .unwrap_or_else(|| crate::i18n::tr("Видео").into());
+    let title = window_title(&caption);
     let frame = create_frame(&title, pip)?;
     let video = Box::new(RefCell::new(Video::new(frame, caption, pip)));
     unsafe {
@@ -2211,12 +2222,16 @@ fn run(path: &Path, pip: bool, mut after_tick: impl FnMut(&mut Video)) -> Outcom
 
 pub fn video_main(path: &Path, pip: bool) {
     if let Err(failure) = run(path, pip, |_| {}) {
-        let message = format!("{}\n{}", failure.summary, failure.details);
+        let message = format!(
+            "{}\n{}",
+            crate::i18n::tr(failure.summary),
+            crate::i18n::tr(&failure.details)
+        );
         unsafe {
             let _ = MessageBoxW(
                 None,
                 &HSTRING::from(message.as_str()),
-                w!("Видео · Лунокрай"),
+                &HSTRING::from(crate::i18n::tr("Видео · Лунокрай")),
                 MB_OK | MB_ICONWARNING,
             );
         }

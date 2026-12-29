@@ -893,6 +893,11 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
         (APPS, "s:windows", "windows", "a:esc"),
         (CONTROL, "s:tray", "tray", "s:close"),
     ] {
+        if bar.cfg.islands && button == "s:tray" {
+            let at = coords(bar, CONTROL, "s:controls");
+            route_click(&mut displays, bar, at);
+            assert_eq!(bar.page, "controls");
+        }
         let at = coords(bar, slot, button);
         route_click(&mut displays, bar, at);
         assert_eq!(bar.page, page);

@@ -15,9 +15,8 @@ pub fn slot(page: &str) -> usize {
         "clock" | "calendar" => DATE,
         "pip" => MUSIC,
         "controls" | "quick_power" | "links" | "themes" | "notices" | "notices_access" | "look"
-        | "hotkeys" | "outputs" | "tray" | "style" | "wallfiles" | "taskbar" | "system_tools" => {
-            CONTROL
-        }
+        | "gallery" | "spaces" | "personal" | "hotkeys" | "outputs" | "tray" | "style"
+        | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
         _ => APPS,
     }
 }
@@ -27,10 +26,13 @@ pub fn body(page: &str) -> (f32, f32) {
         "search" => (692., 302.),
         "windows" => (692., 470.),
         "pip" => (386., 496.),
-        "controls" => (334., 425.),
+        "controls" => (334., 475.),
+        "personal" => (384., 500.),
+        "spaces" => (740., 464.),
         "tray" => (354., 214.),
         "outputs" => (348., 354.),
         "themes" => (404., 526.),
+        "gallery" => (384., 566.),
         "notices" => (390., 485.),
         "notices_access" => (390., 428.),
         "quick_power" => (350., 425.),
@@ -97,6 +99,7 @@ pub struct Geometry {
     pub screen: (f32, f32),
     pub widths: [f32; 4],
     pub bottom: f32,
+    pub islands: bool,
     pub compact: bool,
     pub flat: bool,
     pub order: [usize; 4],
@@ -109,7 +112,12 @@ impl Geometry {
         let (width, height) = self.screen;
         let mut out = [Place::default(); 4];
         let active = self.active.map(|a| a.0);
-        let mut s: f32 = if self.compact { 0.87 } else { 1.0 };
+        let mut s: f32 = match (self.islands, self.compact) {
+            (true, true) => 0.75,
+            (true, false) => 0.83,
+            (false, true) => 0.87,
+            (false, false) => 1.,
+        };
         if self.reserve >= 36. && self.reserve <= 70. {
             s = s.min(((self.reserve - self.bottom) / HEIGHT).max(0.82));
         }
@@ -248,6 +256,7 @@ mod tests {
             screen: (1920., 600.),
             widths: [464., 254., 165., 118.],
             bottom: 4.,
+            islands: false,
             compact: false,
             flat: false,
             order: [0, 1, 2, 3],

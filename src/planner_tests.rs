@@ -173,6 +173,9 @@ fn arithmetic() {
     for (s, want) in [
         ("15% от 249", "37,35"),
         ("15 % ОТ 250", "37,5"),
+        ("15% of 250", "37,5"),
+        ("２５０的１５％", "37,5"),
+        ("１．５＋２", "3,5"),
         ("100+20%", "120"),
         ("200-5%", "190"),
         ("1,5 × (3,1 + 2,9)", "9"),
@@ -385,6 +388,60 @@ fn notes_lists_folders_search_trash() {
     click(&mut p, "p:remove");
     assert!(has(&draw(&mut p, "notes"), "Корзина пуста"));
 }
+#[test]
+fn localized_reminders_preserve_titles_and_date_boundaries() {
+    let base = Date::from_ymd_opt(2026, 12, 31).unwrap();
+    let selected = adjust_day(base, 7);
+    for (s, title, offset) in [
+        ("Dentist tomorrow at 15:00", "Dentist", 1),
+        ("Today, AT 15:00 call", "call", 0),
+        ("Call the day after tomorrow at 15:00", "Call", 2),
+        ("Tomorrowland 15:00", "Tomorrowland", 7),
+        ("明天15:00看牙", "看牙", 1),
+        ("今天 15:00 开会", "开会", 0),
+        ("明天，１５：００整理Ａ４文件", "整理Ａ４文件", 1),
+        ("后天看牙15:00", "看牙", 2),
+        ("看牙明天15:00", "看牙", 1),
+        ("15:00看牙", "看牙", 7),
+    ] {
+        let expected = (
+            title.to_owned(),
+            NaiveTime::from_hms_opt(15, 0, 0),
+            adjust_day(base, offset),
+        );
+        assert_eq!(
+            timed_task(s, selected, base, false).unwrap(),
+            expected,
+            "{s}"
+        );
+    }
+    for s in [
+        "今天 明天 15:00 开会",
+        "tomorrow 今天 15:00 meeting",
+        "明天24:00看牙",
+        "tomorrow at 15:00",
+    ] {
+        assert!(timed_task(s, selected, base, false).is_err(), "{s}");
+    }
+    for title in ["明天", "Tomorrow", "今天看牙", "明天１５：００会议"] {
+        let text = format!("{title} 15:00");
+        assert_eq!(
+            timed_task(&text, selected, base, true).unwrap(),
+            (
+                title.to_owned(),
+                NaiveTime::from_hms_opt(15, 0, 0),
+                selected
+            )
+        );
+    }
+    for title in ["明天看牙", "Tomorrow", "Ａ４项目：今天", "何时见面"] {
+        assert_eq!(
+            timed_task(title, selected, base, false).unwrap(),
+            (title.to_owned(), None, selected)
+        );
+    }
+}
+
 #[test]
 fn relative_reminder_is_previewed_before_save_and_changes_selected_day() {
     let base = Date::from_ymd_opt(2026, 12, 31).unwrap();

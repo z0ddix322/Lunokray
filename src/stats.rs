@@ -165,6 +165,15 @@ impl Bar {
             "GuardReady":self.ready_tray,"Uptime":self.session.elapsed().as_secs()
         });
         document["Visibility"] = serde_json::json!({"AutoHide":self.cfg.auto_hide,"HideInGames":self.cfg.hide_in_games,"Fullscreen":self.visibility.fullscreen,"Sliding":self.visibility.moving(),"Offset":self.visibility.presented});
+        document["UiLanguage"] = serde_json::json!(crate::i18n::language().tag());
+        document["LanguagePreference"] = serde_json::json!(self.cfg.language.tag());
+        document["Islands"] = serde_json::json!(self.cfg.islands);
+        document["DesktopMenu"] =
+            serde_json::json!(self.desktop_menu.as_ref().is_some_and(|menu| menu.ready()));
+        document["CustomPointers"] = serde_json::json!(self.cfg.custom_pointers);
+        document["SystemPointers"] = serde_json::json!(self.cfg.system_pointers);
+        document["WorkspaceShortcuts"] =
+            serde_json::json!((1..=9).filter(|&n| self.spaces.configured(n)).count());
         document["Glass"] = serde_json::json!({"Enabled":self.cfg.glass,"Level":self.cfg.glass_level,"Active":self.renderer.glass_active()});
         document["Wallpaper"] = self.wall.report(&self.cfg);
         document["Features"] = serde_json::json!({

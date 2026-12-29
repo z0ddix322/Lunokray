@@ -280,12 +280,12 @@ impl Choice {
             hwnd: 0,
             owner: 0,
             name: "Google Chrome",
-            title: "Солнце над дюнами - Google Chrome".into(),
+            title: format!("{} - Google Chrome", crate::i18n::tr("Солнце над дюнами")),
         };
         let mut m = BrowserMedia {
             source: "Chrome".into(),
-            title: "Солнце над дюнами".into(),
-            artist: "Тестовое видео".into(),
+            title: crate::i18n::tr("Солнце над дюнами").into(),
+            artist: crate::i18n::tr("Тестовое видео").into(),
             playing: true,
             video: Some(true),
             art: Some(sound.preview_art()),
@@ -298,7 +298,7 @@ impl Choice {
         sound.preview_item(&m);
         let mut queue = vec![m.clone()];
         m.playing = false;
-        m.title = "Море и звёздное небо".into();
+        m.title = crate::i18n::tr("Море и звёздное небо").into();
         m.current = false;
         queue.push(m);
         self.list = players::match_sessions(std::slice::from_ref(&w), &queue, 0);
@@ -852,8 +852,17 @@ impl Choice {
         let Some(p) = self.quick() else { return };
         if self.current_title.is_empty() {
             ui.rect(0., 238., 348., 61., 10., 0xff121217);
-            ui.text(14., 240., 320., 32., p.title(), 18., WHITE, 600);
-            ui.text(14., 272., 320., 23., p.window.name, 13., GREY, 500);
+            ui.raw_text(14., 240., 320., 32., p.title(), 18., WHITE, 600);
+            ui.raw_text(
+                14.,
+                272.,
+                320.,
+                23.,
+                crate::i18n::tr(p.window.name),
+                13.,
+                GREY,
+                500,
+            );
             episode_buttons(ui, 366., false, true);
         }
         // Preserve the transport controls, file picker and source menu.
@@ -904,12 +913,16 @@ impl Choice {
                 "На паузе"
             };
             ui.rect(7., 280., 7., 7., 3.5, dot);
-            ui.text(
+            ui.raw_text(
                 21.,
                 269.,
                 if len > 1 { 244. } else { 350. },
                 27.,
-                &format!("{kind}  ·  {}", p.window.name),
+                &format!(
+                    "{}  ·  {}",
+                    crate::i18n::tr(kind),
+                    crate::i18n::tr(p.window.name)
+                ),
                 12.5,
                 GREY,
                 500,
@@ -930,7 +943,7 @@ impl Choice {
                     500,
                 );
             }
-            ui.text(6., 295., 375., 30., p.title(), 17., WHITE, 600);
+            ui.raw_text(6., 295., 375., 30., p.title(), 17., WHITE, 600);
             let alert = if p.ambiguous {
                 Some("Несколько совпадений. Выберите окно вручную.")
             } else if self.failed {
@@ -951,7 +964,7 @@ impl Choice {
                     ui.rect(6., 331., (374. * ratio).max(3.), 3., 1.5, ui.accent);
                 }
             } else if let Some(m) = p.media.as_ref() {
-                ui.text(6., 320., 376., 19., &m.artist, 12.5, GREY, 400);
+                ui.raw_text(6., 320., 376., 19., &m.artist, 12.5, GREY, 400);
             }
             if !self.window_mode {
                 episode_buttons(ui, 347., true, self.can_step());

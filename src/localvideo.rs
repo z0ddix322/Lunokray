@@ -214,12 +214,16 @@ fn snapshot(h: HWND) -> Option<(Local, usize)> {
             continue;
         }
         let raw = String::from_utf16_lossy(&title[..n]);
-        let name = raw.strip_suffix("  ·  Лунокрай").unwrap_or(&raw).trim();
+        let name = raw
+            .strip_suffix("  ·  Лунокрай")
+            .or_else(|| raw.strip_suffix("  ·  Lunokray"))
+            .unwrap_or(&raw)
+            .trim();
         return Some((
             Local {
                 handle: h.0 as isize,
                 title: if name.is_empty() {
-                    "Видео".into()
+                    crate::i18n::tr("Видео").into()
                 } else {
                     name.into()
                 },

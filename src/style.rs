@@ -291,7 +291,11 @@ pub fn desktop(ui: &mut Ui, o: &Config, wall: &Controller) {
         418.,
         157.,
         48.,
-        &format!("Мои обои · {}", o.wallpaper_files.len()),
+        &format!(
+            "{} · {}",
+            crate::i18n::tr("Мои обои"),
+            o.wallpaper_files.len()
+        ),
         13.5,
         WHITE,
         600,
@@ -408,7 +412,7 @@ pub fn library(ui: &mut Ui, o: &Config, wall: &Controller) {
                 if on { INK } else { ui.accent },
             );
         }
-        ui.text(90., y + 5., 249., 24., &name, 13.7, WHITE, 600);
+        ui.raw_text(90., y + 5., 249., 24., &name, 13.7, WHITE, 600);
         ui.text(
             90.,
             y + 29.,
@@ -445,7 +449,7 @@ pub fn library(ui: &mut Ui, o: &Config, wall: &Controller) {
             359.,
             192.,
             34.,
-            &format!("{} из {}", page + 1, list.len().div_ceil(PAGE)),
+            &format!("{} / {}", page + 1, list.len().div_ceil(PAGE)),
             13.,
             WHITE,
             500,

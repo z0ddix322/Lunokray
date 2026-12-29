@@ -35,9 +35,9 @@ pub(crate) fn window_labels<'a>(
     let labels: Vec<_> = titles.map(|title| caption(app, title)).collect();
     if let [title] = labels.as_slice() {
         let single = if has_app_header && same_name(title, app) {
-            "Переключиться на окно"
+            crate::i18n::tr("Переключиться на окно")
         } else if title.is_empty() {
-            "Окно"
+            crate::i18n::tr("Окно")
         } else {
             *title
         };
@@ -54,7 +54,7 @@ pub(crate) fn window_labels<'a>(
         .enumerate()
         .map(|(i, label)| {
             if label.is_empty() || folded[i] == app {
-                format!("Окно {}", i + 1)
+                format!("{} {}", crate::i18n::tr("Окно"), i + 1)
             } else if count[&folded[i]] > 1 {
                 format!("{} · {label}", i + 1)
             } else {

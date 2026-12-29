@@ -107,7 +107,7 @@ impl Bar {
             INK,
         );
         ui.text(66., 10., width - 112., 24., source, 13.4, ui.accent, 600);
-        ui.text(66., 35., width - 112., 26., text, 14., WHITE, 500);
+        ui.raw_text(66., 35., width - 112., 26., text, 14., WHITE, 500);
         ui.hit(
             &format!("banner:open:{serial}"),
             0.,

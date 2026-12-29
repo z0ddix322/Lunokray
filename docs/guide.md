@@ -1,0 +1,197 @@
+# Lunokray 2.8.0 user guide
+
+Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a calendar and optional live wallpaper on Windows 11.
+
+## Start here
+
+1. Extract the ZIP to a folder you want to keep. If you downloaded just the executable, put it in a permanent folder. Run **Lunokray.exe** under your regular Windows account.
+2. Press **Win** to open the launcher. Press **Ctrl + Alt + ,** to open **Look and behavior**. The gear in the launcher opens the same settings.
+3. Choose **Language and interface → Display language**. Pick **English**, **Русский**, **简体中文** or **Follow Windows**. The interface language is independent of your keyboard layout. Your notes and personal labels keep their original text.
+4. Try the bar on each display. When you're ready, turn on **Start at sign-in** in **Look and behavior**.
+
+**To restore the Windows taskbar now, press Ctrl + Alt + F12.** To show it for just 16 seconds, press **Ctrl + Alt + F10**. Press that shortcut again to return early.
+
+If another program has taken the quit shortcut, press **Win + R** and enter the full path to the executable followed by `--restore`. Put only the path in quotes, for example `"C:\Apps\Lunokray\Lunokray.exe" --restore`.
+
+## Find the controls
+
+**Compact islands** is on by default. Click the network icon to open Lunokray Quick settings. The bottom row contains **System tray icons**, the keyboard layout, **Workspaces**, **Today and shortcuts** and **Notifications**. Turn off **Compact islands** under **Language and interface** for the wider arrangement.
+
+In **Look and behavior → Taskbar**, choose left or center alignment, window grouping, the displays that should carry the bar and which buttons to show. Search, Task View, Widgets and app activity indicators have their own options. Quick settings and notifications can open the corresponding Windows panels. **System tools** links to accessibility, input, device and app-permission settings.
+
+- Right-click the clock to show seconds or hide the date and time. Right-click the calendar icon to bring them back.
+- Click the narrow lower-right edge of a managed monitor to show the desktop. Click again to restore the windows. You can turn off that button under **Taskbar**.
+- Press **Esc** to leave a menu. When a Lunokray menu has focus, **Alt + F4** closes the menu and leaves the bar running.
+
+## Pin and arrange apps
+
+**From File Explorer or the desktop.** Drag one or more apps to the Dock. A vertical marker shows where they will go. Release to pin them. The original items stay in place. Local EXE files, LNK shortcuts, Windows Apps folder items and supported Steam game shortcuts with numeric IDs are accepted.
+
+**From the launcher.** Press **Win** and drag a tile to the **Pin to taskbar** strip at the bottom. You can also drag from search or **All windows**. While dragging from File Explorer, press **Win** to reveal the pin strip.
+
+**From a context menu.** Right-click an app in Lunokray to pin or unpin it locally. You can also select **Pin to taskbar** in Explorer where available. Lunokray imports supported changes when Windows refreshes its pin list. If you unpin an app inside Lunokray, a routine refresh will leave it unpinned. To import the same app again from Explorer, unpin it in Windows, wait for the refresh, then pin it again.
+
+| To do this | Use this action |
+| --- | --- |
+| Move a Dock icon | Drag it left or right, or use **Move left** or **Move right** in its menu. Hold **Ctrl** as you drop it to exchange two icons. |
+| Swap launcher tiles | Clear the search field and drag one tile onto another. Scroll while dragging to change pages. |
+| Cancel a move | Press **Esc** or release outside the row or grid. |
+| Move a whole section | Drag its divider. |
+| Show a hidden app | Open **More apps**, right-click the app and choose **Show in Dock**. It exchanges places with the last visible app. |
+| Pass a file to an app | Hold the file over the icon or thumbnail, wait for the window to appear, then drop inside that window. The app must support that file and drop operation. |
+
+The launcher and Dock save their orders separately and share them across monitors. Reordering an app preserves its pin status. An unpinned app disappears when its last window closes.
+
+## Work with windows
+
+Click an active app's icon to minimize its window. Click again to restore it. With several windows open, the group normally shows thumbnails. To see separate labeled buttons, choose **Taskbar → Combine windows → Never**. **When full** keeps windows separate until space runs out.
+
+Hover over a running app to see one thumbnail per window. Duplicate titles are numbered. Hold the pointer over a thumbnail for about 0.4 seconds to preview the window at full size. Move away to cancel or click to switch. Use the controls above the thumbnail to minimize, maximize, restore or close that window. A middle-click on the thumbnail closes it. Windows may withhold an image for protected content.
+
+### Right-click actions
+
+- **Start** opens Windows tools. Right-click the divider beside the Dock for Task Manager, Windows taskbar settings and Lunokray settings.
+- **An app icon** offers pinning, window and launch actions. Depending on the app, you can open its location, inspect properties or request administrator privileges through Windows. Shift-click or middle-click an icon to request another window.
+- **Shift + right-click** opens commands for a window or group. Right-click an individual thumbnail to address only that window.
+- **Recent files** asks Windows for documents associated with the selected app. Some apps maintain separate lists that Windows does not expose.
+- **The speaker, network, clock, layout, power, notifications and Bluetooth** each have context-specific controls. Right-clicking an icon inside the tray opens that app's own menu.
+- **Desktop context menu** is optional under **Language and interface**. It offers Explorer actions for supported desktop and file selections. Hold **Shift** and right-click to use the native Windows menu.
+
+## Set up a workspace
+
+A workspace is a named group of apps with optional window positions and a quiet setting. You can create nine sets. For example, put your editor and browser side by side for work, then make a second set for a game or an evening video.
+
+1. Open **Workspaces** from Quick settings or Today. Choose a numbered slot. Click its name to rename it and press **Enter** to save. Leave the field blank to restore its original name.
+2. Select **Customize** or **Apps**. Search pinned and open apps, check the ones you want and select **Done**. If an app is missing, open it or pin it first and reopen the picker.
+3. Arrange the selected windows and choose **Save positions**. This updates the positions of selected apps that are open. Click a saved window count to forget an app's positions. The **×** removes the app from this set.
+4. Alternatively, choose **Capture all windows**, review the counts and confirm **Save layout**. This replaces the selected set's app list and positions with the current ordinary windows. A set supports up to 48 apps and 128 saved windows.
+5. Turn on **Mute Lunokray notifications** if you want to suppress Lunokray banners and reminder sounds while the workspace is active. The notification list stays available. Windows keeps its own notification settings.
+6. Click **Launch** or press **Win + Alt + 1–9** for the matching slot. Choose **Turn off workspace** to stop using this set and resume normal notifications. Its windows stay open.
+
+Lunokray reuses matching windows, starts missing apps and adjusts saved positions to the available displays and DPI. If a display is disconnected, its windows fall back to the main display. Tool windows, dialogs and always-on-top windows can be skipped. A workspace saves app identities and window geometry. Each app controls which tabs, files or additional windows it restores. Launching another set leaves unrelated apps open.
+
+With **Win opens the launcher** enabled, the workspace shortcut switch is on by default. A configured slot takes precedence over that app's usual **Win + Alt + number** menu. Unassigned slots keep the menu. Turn off the shortcut switch on the Workspaces page to restore all app menus and continue launching sets by clicking.
+
+## Keyboard shortcuts
+
+The Win-key actions below apply when **Win opens the launcher** is on. Open **Look and behavior → Shortcuts** to see additional commands.
+
+| Keys | Action |
+| --- | --- |
+| Win | Open the launcher or close the current menu |
+| Ctrl + Alt + Space | Open the launcher with an alternative shortcut |
+| Win + T | Focus the Dock and advance through icons on repeated presses |
+| Win + B | Open the tray grid |
+| Win + 1–9 or 0 | Choose the app in position 1 through 10 |
+| Win + Shift + number | Request another window |
+| Win + Ctrl + number | Switch to the app's last window |
+| Win + Alt + number | Launch an assigned workspace or open the corresponding app menu |
+| Win + Ctrl + Shift + number | Request an elevated launch where supported |
+| Arrows, Home, End | Move focus in the Dock or tray |
+| Shift + F10 | Open the selected icon's menu |
+| Alt + Shift + Left or Right | Move the focused Dock or tray icon |
+| Enter, Esc | Confirm or leave navigation |
+| F5, Page Up, Page Down in the tray | Refresh or change pages |
+| Ctrl + Alt + , | Open Look and behavior |
+| Ctrl + Alt + F10 | Temporarily show the Windows taskbar |
+| Ctrl + Alt + F12 | Quit Lunokray and restore the Windows taskbar |
+
+Windows keeps **Win + E**, **Win + D**, **Win + S**, **Win + Tab**, **Win + A** and **Win + N**.
+
+## Styles and pointers
+
+Open **Look and behavior → Panel styles**. Choose a panel such as Quick settings, the launcher, the player or the calendar. Use the arrows, dots or mouse wheel to cycle through seven designs. The gallery applies each choice to that panel as you browse. Click its live preview to open the panel. **Apply to all** can replace separate choices and asks for confirmation if other panels have custom styles.
+
+Use the small control at the right of the theme row for the detailed editor. Select a whole section or one menu. **Wallpaper backdrop** uses the current wallpaper thumbnail where available. **Inherit** returns a menu to its section's style. In the editor, click **Apply** to keep changes or go back to discard the preview.
+
+Choose **Spring** or **Gentle** under **Animations**. The switch turns transitions off. When Windows and the app allow it, minimizing and restoring moves a window toward or away from its icon. Clicking again reverses the motion.
+
+In **Language and interface**, hover over the **Lunokray pointers** samples. These pointers apply inside Lunokray by default. **Use across Windows** asks for confirmation before temporarily changing the Windows pointers. Turn it off or quit Lunokray to restore the previous scheme.
+
+## Quick settings, tray and audio
+
+Click the network icon. The controls available in Quick settings depend on the style you chose. With circular controls, the left dial adjusts volume and the right dial adjusts the current display's brightness. Drag along a dial or scroll over it. If the monitor cannot report brightness, **Display** opens Windows Settings. External displays may need DDC/CI enabled.
+
+- Open the network or Bluetooth card to inspect available details such as the network name, band, connected headphones or battery. Turning off Wi-Fi or Bluetooth and locking the PC require confirmation.
+- Night light and airplane mode open Windows settings. **Power** also offers brightness and sleep settings.
+- Open the tray from Quick settings, the upward arrow where visible or **Win + B**. Click an icon for its default action, right-click for its menu and use the wheel or arrow keys to browse. If a particular app requires a double-click, temporarily show the original Windows taskbar.
+- Click the speaker or open **Sound**. Select **Audio output** or **Microphone**, then choose the device. Changing tabs alone leaves your devices unchanged. A check mark identifies the current choice.
+- The selected device becomes the default for normal and multimedia use. Windows keeps its separate communications role. Apps with their own routing may continue using another device.
+- Scroll over the speaker to change master volume. Middle-click to mute or unmute. Right-click for sound settings and the mixer. Scroll over a running app's icon to change its own volume when it has an audio session.
+
+## Calendar, reminders and notifications
+
+Open the calendar and enter a task with a time, such as **Dentist tomorrow at 15:00**. Check the date and time in the preview, enable the reminder and press **Enter**. Use a future time in 24-hour format.
+
+The calendar understands **today**, **tomorrow** and **the day after tomorrow**, as well as their Russian and Simplified Chinese equivalents. For example, **明天15:00看牙** schedules the same reminder. Date words are interpreted in new timed tasks. When you edit an existing title, those words remain part of the title.
+
+The bell opens notifications. Local reminders and completed timers appear here. Click a banner to open the list. Its **×** dismisses just the banner. Select a reminder to open the corresponding day.
+
+In **Notifications → Sources**, turn off banners or ask Windows for permission to show other apps' notifications. Windows may decline the request. An external banner shows the app name and a generic message. The list retains up to 32 entries in memory until you quit. Clearing it preserves Windows notification history, tasks and timer data.
+
+## Glass and live wallpaper
+
+Press **Ctrl + Alt + ,** and choose **Glass and wallpaper**.
+
+- **Glass** adds transparency and highlights. Choose **Light** for more transparency or **Dense** for light backgrounds. Turn it off for a solid fill.
+- **Live wallpaper** uses one selection across monitors. Choose **Aurora**, **Sunset**, **Sapphire** or **Snow**. Set the animation speed or pause it.
+- **Snow** is a winter landscape with a cabin. Turn off **Falling snow** to keep the landscape alone. Other scenes and custom wallpapers share a separate snow switch.
+- Choose **Add your own** and select a local image or video. Hold **Ctrl** to select several. The first becomes active and the others appear in **My wallpapers**. Removing a list entry leaves the file on disk. Add a file again after moving or renaming it.
+- JPEG, PNG and MP4 with H.264 are useful starting points. Other formats depend on Windows codecs. Videos loop silently. The image fills each screen while keeping its proportions, so the edges can be cropped.
+- On a custom wallpaper, the speed control beside **Falling snow** adjusts the flakes while video continues at its original speed. Pausing stops both.
+
+Animation pauses on covered displays and can continue on a free display. Turn off **Live wallpaper** or quit Lunokray to return to the Windows background.
+
+## Multiple displays, games and full-screen video
+
+By default, each managed display has a bar. Apps, pins, media controls, sound and settings are shared. Icons and layout adapt to the monitor's scale. Move the pointer to the desired display before pressing **Win**. If a menu is already open, click the desired button on the other bar to move there. Lunokray checks the layout when a monitor connects or disconnects. Unmanaged displays keep the Windows taskbar.
+
+**Hide for full-screen apps** is on by default. A game or video covering the entire display hides that bar, including in borderless full-screen mode. Moving the pointer to the bottom edge keeps it hidden. Press **Win** to call the launcher, or leave full screen to restore the bar. Other monitors remain available.
+
+To hide the bar during ordinary desktop use, enable **Hide at the bottom edge**. Move the pointer to the bottom of the desired display to bring the bar back. This setting is off by default.
+
+## Music and lyrics
+
+The meter reflects all audio on the current output device. It stops while playback is paused. It does not use the microphone.
+
+Open the player and click the quotation-mark icon. For a music track with a known duration, open a timed **.lrc** file. Lines highlight as the track plays. Click a line to seek where the player supports it.
+
+**Search LRCLIB** sends the current song title and artist to lrclib.net when you choose that command. It is available for supported music apps. Browser videos use separate controls. Changing tracks clears the previous lyrics.
+
+## Local video
+
+Open the player, choose **Open file** and select a video. Press **P** to toggle the floating mini-player. To start in the floating window, choose **Picture in Picture → Open video file**.
+
+| Keys in the video window | Action |
+| --- | --- |
+| Space | Pause or resume |
+| Left or Right | Seek 5 seconds |
+| Ctrl + Left or Right | Seek 15 seconds |
+| Page Up or Page Down, Shift + Left or Right | Play the previous or next video in the same folder |
+| Up or Down, mouse wheel | Adjust video volume |
+| M | Mute or unmute |
+| R | Toggle repeat |
+| P or Enter | Toggle the mini-player |
+| Esc | Expand the mini-player or close the regular video window |
+
+Files are ordered by name with numeric sorting, so episode 10 follows episode 9. Navigation stops at the ends of the list. Playback depends on Windows decoders. For a network or cloud video, save a local copy first.
+
+## Browser video and Picture in Picture
+
+1. Start a video. Lunokray updates the available media sources automatically. Click the small rectangle inside a larger rectangle beside the title to open Picture in Picture (PiP).
+2. Click the title to see a preview and playback controls. A visible player can supply a live frame. A background tab may offer only cover art. For multiple sources, open **Choose player**, browse with the arrows or wheel, then click the preview or **Float video**.
+3. Click the PiP button again or choose **Back to tab** to end floating playback. The video continues in the browser.
+
+On supported Chrome players, PiP can start and stop with Chrome minimized, without an extension. Chrome must expose a PiP command for the specific video. If multiple players share a title, open the desired tab once to identify it. If you started Lunokray with Chrome already minimized, let the video appear on the bar before minimizing Chrome again.
+
+Hover over the floating video to reveal **Prev. ep.** and **Next ep.** In the expanded player or source card, use the episode buttons, **Left / Right** or **Page Up / Page Down**. Separate controls seek 10 seconds within the current video.
+
+Lunokray looks for Windows media commands and accessible page controls. On AStar pages with numbered episode cards, it can find the adjacent episode even when the list runs in descending order. It stops at the end of the list. If the adjacent episode is missing, the controls are hidden or there are several ambiguous matches, choose the episode on the page.
+
+If the browser offers no PiP command, keep the target tab visible and choose **Area** or **All windows → Select area**. Drag around the video. This mode mirrors the selected region and can pause when the source window changes. Protected video may be blank. Click PiP again or press **×**, **Esc** or **Enter** in the floating region to stop it.
+
+## Quit, restart or remove
+
+Turn off **Start at sign-in** if you want Windows alone at the next login. Press **Ctrl + Alt + F12** to quit. Open **Lunokray.exe** again to return to Lunokray.
+
+Your profile is in `%LOCALAPPDATA%\Lunokray`. It includes preferences, notes, reminders, workspaces, pins and icon order. Back it up before removing it. Deleting the program files leaves the profile separate.

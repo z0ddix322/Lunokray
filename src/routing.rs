@@ -48,7 +48,7 @@ impl Routing {
             .enumerate()
             .map(|(i, name)| Device {
                 id: i.to_string(),
-                name: name.into(),
+                name: crate::i18n::tr(name).into(),
                 current: i == 1,
                 headphones: i == 1,
             })
@@ -340,7 +340,7 @@ impl Routing {
             let col = if current { ui.accent } else { GREY };
             ui.rect(0., y, w, 41., 13., if current { 0xff2b273b } else { CARD });
             if !self.busy() {
-                ui.button(&tag(&d.id), 0., y, w, 41., 13., &d.name);
+                ui.raw_button(&tag(&d.id), 0., y, w, 41., 13., &d.name);
             }
             ui.icon(
                 8.,
@@ -357,7 +357,7 @@ impl Routing {
                 16.,
                 col,
             );
-            ui.text(
+            ui.raw_text(
                 44.,
                 y,
                 w - 82.,

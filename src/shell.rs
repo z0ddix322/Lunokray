@@ -473,11 +473,13 @@ pub fn guard_main(owner: u32, window: usize) {
             let _ = CloseHandle(parent);
             return;
         }
+        let mut cursors = crate::pointers::scheme::Session::default();
         while WaitForSingleObject(parent, 0) == WAIT_TIMEOUT {
             let pulse = GetPropW(hwnd, PULSE).0 as u64;
             if pulse == 0 || GetTickCount64().saturating_sub(pulse) > 7200 || pid(hwnd) != owner {
                 break;
             }
+            cursors.poll(hwnd);
             if GetPropW(hwnd, PAUSE).is_invalid() {
                 hide(owner)
             } else {
@@ -487,6 +489,7 @@ pub fn guard_main(owner: u32, window: usize) {
                 break;
             }
         }
+        drop(cursors);
         restore(owner);
         let _ = CloseHandle(parent);
     }

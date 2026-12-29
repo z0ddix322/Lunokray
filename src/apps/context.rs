@@ -65,11 +65,17 @@ impl Menu {
         i > 0 && i < self.items.len() && section(&self.items[i - 1]) != section(&self.items[i])
     }
     fn push(&mut self, label: &str, glyph: &'static str, action: Action) {
-        self.items.push(Entry::new(label, "", glyph, None, action));
+        self.items
+            .push(Entry::new(crate::i18n::tr(label), "", glyph, None, action));
     }
     fn program(&mut self, label: &str, glyph: &'static str, action: Action) {
-        self.items
-            .push(Entry::new(label, "", glyph, self.app.as_ref(), action));
+        self.items.push(Entry::new(
+            crate::i18n::tr(label),
+            "",
+            glyph,
+            self.app.as_ref(),
+            action,
+        ));
     }
     fn windows(&mut self, windows: &[Window], front: isize) {
         let app = self
@@ -84,7 +90,13 @@ impl Menu {
             } else {
                 "\u{e8b4}"
             };
-            self.push(&label, glyph, Action::Activate(w.clone()));
+            self.items.push(Entry::new(
+                label,
+                "",
+                glyph,
+                None,
+                Action::Activate(w.clone()),
+            ));
         }
     }
     fn close_windows(&mut self, windows: &[Window]) {
@@ -123,7 +135,7 @@ impl Apps {
         items: Vec<(&'static str, &'static str, crate::contextual::Choice)>,
     ) -> Vec<Cmd> {
         let mut menu = Menu {
-            name: title.into(),
+            name: crate::i18n::tr(title).into(),
             ..Default::default()
         };
         for (text, icon, choice) in items {

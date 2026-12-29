@@ -332,6 +332,13 @@ fn toolbar_label(label: &str) -> bool {
             | "media controls"
             | "global media controls"
             | "control media"
+            | "控制您的音乐、视频等内容"
+            | "控制音乐、视频等内容"
+            | "控制您的音乐、视频等"
+            | "控制音乐、视频等"
+            | "媒体控件"
+            | "媒体控制"
+            | "全局媒体控件"
             | "управляйте воспроизведением музыки, видео и других медиафайлов"
             | "управление медиаконтентом"
             | "управление воспроизведением"
@@ -345,6 +352,9 @@ fn dialog_label(label: &str) -> bool {
         "media controls"
             | "media control"
             | "global media controls"
+            | "媒体控件"
+            | "媒体控制"
+            | "全局媒体控件"
             | "управление медиаконтентом"
             | "управление воспроизведением"
             | "управление мультимедиа"
@@ -361,15 +371,26 @@ fn pip_label(label: &str) -> Option<Pip> {
         "enter picture in picture"
         | "enter picture in picture mode"
         | "open in picture in picture"
+        | "进入画中画模式"
+        | "开启画中画模式"
+        | "打开画中画"
+        | "进入画中画"
+        | "以画中画模式打开"
         | "включить режим картинка в картинке"
         | "перейти в режим картинка в картинке"
         | "открыть в режиме картинка в картинке"
         | "включить картинку в картинке" => Some(Pip::Enter),
         "exit picture in picture"
         | "exit picture in picture mode"
+        | "退出画中画模式"
+        | "退出画中画"
+        | "关闭画中画"
+        | "关闭画中画模式"
         | "выйти из режима картинка в картинке"
         | "выключить режим картинка в картинке" => Some(Pip::Exit),
-        "picture in picture" | "картинка в картинке" => Some(Pip::Toggle),
+        "picture in picture" | "картинка в картинке" | "画中画" | "画中画模式" => {
+            Some(Pip::Toggle)
+        }
         _ => None,
     }
 }
@@ -846,6 +867,13 @@ pub fn audible_tabs(source: isize) -> Vec<(String, bool)> {
                 )
                 .ok()?;
             let alert = api.CreateOrCondition(&playing, &pip).ok()?;
+            // Chrome can use a UI language unrelated to the panel language.
+            // Filter in the provider and still require an exact suffix below.
+            let alert = ["播放音频", "音频正在播放", "画中画"]
+                .into_iter()
+                .try_fold(alert, |conditions, phrase| {
+                    api.CreateOrCondition(&conditions, &label(phrase)?).ok()
+                })?;
             let for_tabs = api.CreateAndCondition(&tabs_only, &alert).ok()?;
             let cache = api.CreateCacheRequest().ok()?;
             cache.AddProperty(UIA_NamePropertyId).ok()?;
@@ -882,7 +910,29 @@ fn audible_title(caption: &str) -> Option<(String, bool)> {
                 .strip_prefix("Tab \"")
                 .and_then(|s| s.rsplit_once("\" is using ").map(|v| v.0))
         })
+        .or_else(|| {
+            let tab = caption.strip_prefix("标签页“")?;
+            ["”正在使用", "”使用了", "”占用"]
+                .into_iter()
+                .find_map(|sep| tab.rsplit_once(sep).map(|v| v.0))
+        })
         .unwrap_or(caption);
+    for marker in [" - ", "：", ": ", "，"] {
+        if let Some((title, tail)) = core.rsplit_once(marker)
+            && valid_caption(title.trim())
+        {
+            let mini = match tail {
+                "正在播放音频" | "音频正在播放" => false,
+                "正在以画中画模式播放视频"
+                | "正在以“画中画”模式播放视频"
+                | "正在使用画中画模式播放视频"
+                | "视频正在以画中画模式播放"
+                | "正在画中画模式下播放视频" => true,
+                _ => continue,
+            };
+            return Some((title.trim().to_owned(), mini));
+        }
+    }
     for (ending, mini) in [
         (": воспроизводится аудио", false),
         (" - Audio playing", false),
@@ -919,7 +969,7 @@ pub fn active_mini(source: isize) -> Option<(isize, String)> {
         let s = String::from_utf16(&buf[..n]).ok()?;
         if matches!(
             normalized(&s).as_str(),
-            "картинка в картинке" | "picture in picture"
+            "картинка в картинке" | "picture in picture" | "画中画" | "画中画模式"
         ) {
             if matched.is_some() {
                 return None;
@@ -1091,6 +1141,20 @@ mod tests {
     #[test]
     fn tab_alerts_survive_localization_but_plain_titles_are_ignored() {
         assert_eq!(
+            audible_title("电影 - 正在播放音频"),
+            Some(("电影".into(), false))
+        );
+        assert_eq!(
+            audible_title("标签页“视频：音频正在播放”正在使用 48 MB 内存"),
+            Some(("视频".into(), false))
+        );
+        assert_eq!(
+            audible_title("剧集 - 正在以画中画模式播放视频"),
+            Some(("剧集".into(), true))
+        );
+        assert_eq!(audible_title("视频：已静音"), None);
+        assert_eq!(audible_title("正在播放音频"), None);
+        assert_eq!(
             audible_title("Поток: воспроизводится аудио"),
             Some(("Поток".into(), false))
         );
@@ -1213,6 +1277,12 @@ mod tests {
             "Управляйте воспроизведением музыки, видео и других медиафайлов"
         ));
         assert!(dialog_label("Управление медиаконтентом"));
+        assert!(toolbar_label("控制您的音乐、视频等内容"));
+        assert!(dialog_label("媒体控件"));
+        assert_eq!(pip_label("进入“画中画”模式"), Some(Pip::Enter));
+        assert_eq!(pip_label("退出画中画"), Some(Pip::Exit));
+        assert_eq!(pip_label("画中画"), Some(Pip::Toggle));
+        assert_eq!(pip_label("允许自动进入画中画模式"), None);
         assert_eq!(pip_label("Enter Picture-in-Picture"), Some(Pip::Enter));
         assert_eq!(
             pip_label("Включить режим «Картинка в картинке»"),

@@ -78,6 +78,18 @@ pub(super) struct Display {
 }
 
 impl Display {
+    // Sample on the model tick, then reuse the same four bars on every
+    // output. A passive display can neither request nor cancel a sample.
+    pub(super) fn values(&self, playing: bool, preview: bool) -> [f32; 4] {
+        if !playing {
+            [REST; 4]
+        } else if preview {
+            [8., 16., 11., 6.]
+        } else {
+            self.bars.map(|v| REST + 15. * v)
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         if self.last.is_some() {
             *self = Self::default();
@@ -130,7 +142,7 @@ impl Display {
                 }
             }
         }
-        self.bars.map(|v| REST + 15. * v)
+        self.values(true, false)
     }
 }
 
@@ -197,6 +209,9 @@ mod tests {
         drop(request);
         let hit = meter.heights(&tx, &state, true, now + FRAME * 5);
         assert!(hit[3] > 9. && hit[3] < 18. && hit[..3] == [REST; 3]);
+        assert_eq!(meter.values(true, false), hit);
+        assert_eq!(meter.values(false, false), [REST; 4]);
+        assert_eq!(meter.values(true, false), hit);
         drop(rx.try_recv().unwrap());
         let next = meter.heights(&tx, &state, true, now + FRAME * 6);
         assert!(next[2] > 9. && next[3] < hit[3]);

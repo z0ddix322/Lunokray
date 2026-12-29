@@ -1,4 +1,5 @@
 //! Render test frames from the application's own display list only. No desktop capture.
+mod experience;
 mod taskbar;
 use crate::{bar::Bar, layout::*, shell::Screen};
 use std::{
@@ -14,10 +15,54 @@ fn write(path: &Path, name: &str, buf: &[u8]) -> Result<()> {
     fs::write(path.join(name), buf).map_err(|_| Error::from_hresult(E_FAIL))
 }
 fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
+    if crate::i18n::language() != crate::i18n::Language::Russian
+        && bar.safe
+        && bar.hwnd.is_invalid()
+    {
+        let mut lines = std::collections::BTreeSet::new();
+        for l in bar
+            .layers
+            .iter()
+            .flatten()
+            .chain(bar.menu.iter().map(|(l, _)| l))
+        {
+            for op in &l.ui.ops {
+                use crate::ui::Draw;
+                if let Draw::Text(_, s, ..) | Draw::Field(_, _, _, s, _) = op
+                    && s.chars().any(|c| matches!(c, 'А'..='я' | 'Ё' | 'ё'))
+                {
+                    lines.insert(s.clone());
+                }
+            }
+            for h in &l.ui.hits {
+                if h.tip.chars().any(|c| matches!(c, 'А'..='я' | 'Ё' | 'ё')) {
+                    lines.insert(h.tip.clone());
+                }
+            }
+        }
+        if !lines.is_empty() {
+            use std::io::Write;
+            if let Ok(mut report) = fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(dir.join("localization.txt"))
+            {
+                for text in lines {
+                    let _ = writeln!(report, "{name}\t{text}");
+                }
+            }
+        }
+    }
     let pixels = bar.renderer.surface.pixels();
     if matches!(
         name,
         "style"
+            | "gallery"
+            | "gallery-tiles"
+            | "controls-tiles"
+            | "personal"
+            | "spaces"
+            | "spaces-ready"
             | "idle"
             | "launcher"
             | "look"
@@ -31,6 +76,7 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
             | "peek-three"
             | "peek-one"
             | "browser-pill"
+            | "playing-strip"
             | "snow"
             | "calendar"
             | "outputs"
@@ -237,12 +283,17 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
     bar.repaint();
     bar.close(false);
     settle(bar)?;
-    let mut ok = click(bar, "s:notices")? && bar.page == "notices";
+    let mut ok = (!bar.cfg.islands || click(bar, "s:controls")?)
+        && click(bar, "s:notices")?
+        && bar.page == "notices";
     ok &= click(bar, "notice:access")? && bar.page == "notices_access";
     ok &= click(bar, "notice:banners")? && !bar.cfg.notice_banners;
     ok &= click(bar, "notice:banners")? && bar.cfg.notice_banners;
     ok &= click(bar, "s:notices")? && bar.page == "notices";
-    bar.planner_notice(crate::ui::Alarm::Timer, "Таймер завершён  ·  15:00".into());
+    bar.planner_notice(
+        crate::ui::Alarm::Timer,
+        crate::i18n::tr("Таймер завершён  ·  15:00").into(),
+    );
     settle(bar)?;
     ok &= click(bar, "notice:view:3")? && bar.page == "clock";
     bar.switch("notices");
@@ -262,7 +313,7 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
         let idle = bar.shown;
         bar.planner_notice(
             crate::ui::Alarm::Calendar(chrono::Local::now().date_naive()),
-            "17:30  ·  Прогулка у реки".into(),
+            crate::i18n::tr("17:30  ·  Прогулка у реки").into(),
         );
         if let Some(birth) = bar
             .toast
@@ -297,6 +348,8 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
     settle(bar)?;
     bar.sound.preview_music(false);
     bar.dirty(MUSIC);
+    settle(bar)?;
+    save(bar, dir, "playing-strip")?;
     bar.switch("music");
     settle(bar)?;
     save(bar, dir, "music-playing")?;
@@ -336,11 +389,11 @@ fn icon_points(bar: &Bar, prefix: &str) -> Vec<(String, f32, f32)> {
 fn photo_examples(n: usize) -> crate::apps::PeekGroup {
     use crate::apps::{PeekGroup, PeekWindow};
     PeekGroup {
-        name: "Фото".into(),
+        name: crate::i18n::tr("Фото").into(),
         icon: None,
         windows: (0..n)
             .map(|i| PeekWindow {
-                title: ["Фото", "Закат — Фото", "Фото"][i].into(),
+                title: crate::i18n::tr(["Фото", "Закат — Фото", "Фото"][i]).into(),
                 handle: i as isize + 1,
                 pid: 201,
                 active: i == 0,
@@ -367,9 +420,10 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
     };
     let before = bar.cfg.clone();
     bar.toast = None;
-    bar.cfg.order = ["apps", "date", "controls", "music"].map(str::to_owned);
+    bar.cfg.order = ["apps", "music", "controls", "date"].map(str::to_owned);
     bar.cfg.glass = true;
     bar.cfg.glass_level = 2;
+    bar.cfg.islands = false;
     bar.cfg.accent = 7;
     bar.leave();
     bar.reposition(0, true);
@@ -438,7 +492,7 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
                         || l.ui
                             .ops
                             .iter()
-                            .any(|op| matches!(op, Draw::Text(_, text, ..) if text == title)));
+                            .any(|op| matches!(op, Draw::Text(_, text, ..) if text == crate::i18n::tr(title))));
                 let mut hit = None;
                 for (i, b) in buttons.iter().enumerate() {
                     let r = b.rect;
@@ -491,7 +545,7 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
         let count = ui
             .ops
             .iter()
-            .filter(|op| matches!(op,Draw::Text(_,s,..) if s=="Фото"))
+            .filter(|op| matches!(op,Draw::Text(_,s,..) if s==crate::i18n::tr("Фото")))
             .count();
         let has_count = ui
             .ops
@@ -529,9 +583,10 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
 fn exercise_icons(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Value>) -> Result<()> {
     let original = bar.screen;
     let config = bar.cfg.clone();
-    bar.cfg.order = ["apps", "date", "controls", "music"].map(str::to_owned);
+    bar.cfg.order = ["apps", "music", "controls", "date"].map(str::to_owned);
     bar.cfg.glass = true;
     bar.cfg.glass_level = 2;
+    bar.cfg.islands = false;
     bar.cfg.accent = 7;
     let baseline = bar.cfg.order.clone();
     for dpi in [1., 1.25, 1.5, 2., 3.] {
@@ -658,7 +713,7 @@ fn exercise_icons(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Value
 fn exercise_interruptions(bar: &mut Bar) -> Result<Vec<serde_json::Value>> {
     let saved = (bar.cfg.clone(), bar.screen);
     let mut reports = vec![];
-    bar.cfg.order = ["apps", "date", "controls", "music"].map(String::from);
+    bar.cfg.order = ["apps", "music", "controls", "date"].map(String::from);
     bar.cfg.accent = 7;
     bar.cfg.glass_level = 2;
     bar.cfg.motion = true;
@@ -774,6 +829,7 @@ fn exercise_interruptions(bar: &mut Bar) -> Result<Vec<serde_json::Value>> {
 #[test]
 #[ignore = "writes an optional guide into a new LUNOKRAY_GUIDE_DIR"]
 fn record_offline_walkthrough() {
+    crate::i18n::preview_language();
     use std::io::Write;
     let dir = PathBuf::from(std::env::var_os("LUNOKRAY_GUIDE_DIR").expect("new output folder"));
     fs::create_dir(&dir).unwrap();
@@ -791,13 +847,14 @@ fn record_offline_walkthrough() {
     bar.apps.demo_catalogue();
     bar.cfg.wallpaper_palette = 3;
     bar.cfg.live_desktop = true;
-    bar.cfg.order = ["apps", "date", "controls", "music"].map(String::from);
-    bar.lang = "RU".into();
+    bar.cfg.order = ["apps", "music", "controls", "date"].map(String::from);
+    bar.lang = crate::i18n::pick("RU", "EN", "中").into();
     bar.sound.preview_music(false);
     bar.reset_screen(screen).unwrap();
     settle(&mut bar).unwrap();
     assert!(bar.safe && !bar.review && bar.hwnd.is_invalid() && bar.guard.is_none());
     let mut file = fs::File::create_new(dir.join("walkthrough.bgra")).unwrap();
+    crate::desktop_menu::record_samples(&dir).unwrap();
     let mut repeats = vec![];
     let mut cues = vec![];
     let mut index = 0;
@@ -821,14 +878,22 @@ fn record_offline_walkthrough() {
         ("task:align", 12),
         ("s:look", 12),
         ("s:style", 32),
-        ("s:look", 7),
-        ("s:themes", 24),
-        ("theme:catalogue", 26),
-        ("theme:jump:22", 11),
-        ("theme:dot:2", 14),
-        ("theme:c:2", 11),
-        ("theme:wall", 23),
-        ("theme:apply", 8),
+        ("s:look", 9),
+        ("s:personal", 31),
+        ("s:spaces", 20),
+        ("space:slot:2", 12),
+        ("space:add", 18),
+        ("space:pick:0", 11),
+        ("space:pick:3", 11),
+        ("space:pick:4", 14),
+        ("space:ok", 19),
+        ("space:quiet", 23),
+        ("s:hub", 17),
+        ("s:look", 13),
+        ("s:gallery", 29),
+        ("gallery:next", 16),
+        ("gallery:next", 24),
+        ("gallery:open", 44),
         ("dismiss", 6),
         ("s:calendar", 32),
         ("dismiss", 8),
@@ -958,7 +1023,7 @@ fn record_offline_walkthrough() {
             "alarm" => {
                 bar.planner_notice(
                     crate::ui::Alarm::Calendar(chrono::Local::now().date_naive()),
-                    "17:30  ·  Прогулка у реки".into(),
+                    crate::i18n::tr("17:30  ·  Прогулка у реки").into(),
                 );
                 bar.toast
                     .as_ref()
@@ -983,9 +1048,10 @@ fn record_offline_walkthrough() {
                 Instant::now()
             }
         };
-        let animate = bar.first_frame.is_some() || command == "alarm";
+        let slide = command == "gallery:next";
+        let animate = bar.first_frame.is_some() || command == "alarm" || slide;
         bar.render(t).unwrap();
-        let start = if command == "alarm" {
+        let start = if command == "alarm" || slide {
             t
         } else {
             bar.motion.since
@@ -993,8 +1059,11 @@ fn record_offline_walkthrough() {
         let last = if animate { 8 } else { 0 };
         for n in 0..=last {
             if n > 0 {
-                bar.render(start + Duration::from_secs_f64(n as f64 / 30.))
-                    .unwrap()
+                let at = start + Duration::from_secs_f64(n as f64 / 30.);
+                if slide && bar.gallery.advance(at) {
+                    bar.dirty(CONTROL);
+                }
+                bar.render(at).unwrap()
             }
             let count = if n == last { pause } else { 1 };
             file.write_all(bar.renderer.surface.pixels()).unwrap();
@@ -1018,9 +1087,24 @@ fn record_offline_walkthrough() {
     );
 }
 
+fn example_clip(i: usize) -> PathBuf {
+    let base = crate::i18n::pick(
+        r"D:\Пример\Горное озеро",
+        r"D:\Examples\Mountain lake",
+        r"D:\示例\高山湖泊",
+    );
+    PathBuf::from(format!("{base} {i}.mp4"))
+}
+
 pub fn preview(dir: PathBuf) -> Result<()> {
     let data = dir.join("scratch");
     fs::create_dir_all(&data).map_err(|_| Error::from_hresult(E_FAIL))?;
+    for (name, items) in [("desktop", false), ("file", true)] {
+        let (w, h, bgra) = crate::desktop_menu::preview(items)?;
+        write(&dir, &format!("menu-{name}-{w}x{h}.bgra"), &bgra)?;
+    }
+    let gallery = crate::pointers::gallery(128);
+    write(&dir, "pointers.bgra", &gallery.bgra)?;
     let screen = Screen {
         width: 1920,
         height: 1080,
@@ -1030,6 +1114,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     };
     let mut bar = Bar::new(HWND::default(), screen, data, true, false)?;
     bar.apps.demo_catalogue();
+    bar.lang = crate::i18n::pick("RU", "EN", "中").into();
     bar.reset_screen(screen)?;
     bar.cfg.live_desktop = true;
     bar.cfg.wallpaper_choice = None;
@@ -1146,6 +1231,9 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         "clock",
         "hub",
         "look",
+        "personal",
+        "gallery",
+        "spaces",
         "taskbar",
         "system_tools",
         "calendar",
@@ -1248,9 +1336,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         "s:look",
     ] {
         if id == "w:files" && bar.cfg.wallpaper_files.is_empty() {
-            bar.cfg.wallpaper_files = (0..7)
-                .map(|i| PathBuf::from(format!(r"D:\Пример\Горное озеро {i}.mp4")))
-                .collect();
+            bar.cfg.wallpaper_files = (0..7).map(example_clip).collect();
         }
         let was_snow = bar.cfg.snowfall();
         let old_speed = bar.cfg.wallpaper_speed;
@@ -1307,8 +1393,12 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     let cancel = bar.page == "wallfiles" && !bar.wall.choosing;
     actions.push(serde_json::json!({"id":"cancel-library","clicked":true,"ok":cancel}));
     let picker = bar.click_id("w:add");
-    let photo = PathBuf::from(r"D:\Пример\Горное озеро в лунном свете, серия 0123456789.jpg");
-    let clip = PathBuf::from(r"D:\Пример\Горное озеро 3.mp4");
+    let photo = PathBuf::from(crate::i18n::pick(
+        r"D:\Пример\Горное озеро в лунном свете, серия 0123456789.jpg",
+        r"D:\Examples\Mountain lake in the moonlight, scene 0123456789.jpg",
+        r"D:\示例\月光下的山中湖泊，场景 0123456789.jpg",
+    ));
+    let clip = example_clip(3);
     bar.accept_wallpaper(vec![photo.clone(), clip.clone(), photo.clone()]);
     settle(&mut bar)?;
     let opened = bar.page == "style"
@@ -1345,6 +1435,10 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         ("s:hub", "hub"),
         ("s:calendar", "calendar"),
     ] {
+        if bar.cfg.islands && matches!(id, "s:tray" | "s:hub") {
+            assert!(bar.click_id("s:controls"));
+            settle(&mut bar)?;
+        }
         let clicked = bar.click_id(id);
         settle(&mut bar)?;
         let mut ok = bar.page == page;
@@ -1378,6 +1472,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         bar.close(false);
         settle(&mut bar)?;
     }
+    experience::exercise(&mut bar, &dir, &mut actions)?;
     exercise_panels(&mut bar, &dir, &mut actions)?;
     exercise_icons(&mut bar, &dir, &mut actions)?;
     exercise_context(&mut bar, &dir, &mut actions)?;

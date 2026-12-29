@@ -62,8 +62,8 @@ impl Flow {
     }
     fn fallback(self, index: usize) -> String {
         match self {
-            Self::Playback => format!("Устройство вывода {}", index + 1),
-            Self::Input => format!("Микрофон {}", index + 1),
+            Self::Playback => format!("{} {}", crate::i18n::tr("Устройство вывода"), index + 1),
+            Self::Input => format!("{} {}", crate::i18n::tr("Микрофон"), index + 1),
         }
     }
 }

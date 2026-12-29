@@ -15,6 +15,14 @@ impl Bar {
                 self.sound.pill(&mut ui, self.pip.quick(), &self.apps);
                 self.pip.pill(&mut ui);
             }
+            CONTROL if self.cfg.islands => crate::islands::strip(
+                &mut ui,
+                &self.sound,
+                &self.status,
+                &self.devices.state,
+                self.safe,
+                self.notices.unread(),
+            ),
             CONTROL => views::system(
                 &mut ui,
                 &self.lang,
@@ -36,7 +44,7 @@ impl Bar {
         theme.decorate(&mut ui, 0., self.cfg.glass, None);
         ui
     }
-    fn scene(&mut self, slot: usize, w: f32, h: f32, page: &str, now: Instant) -> Ui {
+    pub(crate) fn scene(&mut self, slot: usize, w: f32, h: f32, page: &str, now: Instant) -> Ui {
         let theme = self.theme_choice(slot, page);
         let mut ui = Ui::new(w, h, theme.color(self.cfg.accent));
         ui.focus = self.editor.focus.clone();
@@ -60,13 +68,10 @@ impl Bar {
                 self.sound.player(&mut ui, self.pip.quick().is_some());
                 self.pip.music(&mut ui);
             }
-            "controls" => views::center(
-                &mut ui,
-                &self.sound,
-                &self.status,
-                &self.devices.state,
-                self.safe,
-            ),
+            "personal" => crate::personal::draw(self, &mut ui),
+            "spaces" => crate::workspaces::draw(self, &mut ui),
+            "controls" => crate::control_styles::draw(self, &mut ui, theme.design),
+            "gallery" => self.draw_gallery(&mut ui, now),
             "links" | "quick_power" => self.draw_quick(&mut ui, page),
             "themes" => self.themes.draw(&mut ui, &self.cfg, self.theme_wallpaper()),
             "notices" | "notices_access" => self.notices.draw(&mut ui, &self.cfg, page),
@@ -114,8 +119,7 @@ impl Bar {
             let (w, h) = if expanded { body(id) } else { (*width, HEIGHT) };
             let ui = self.scene(i, w, h, id, now);
             let pad = if expanded { MARGIN } else { 0. };
-            let place =
-                (i == APPS || i == MUSIC && !expanded || id == "tray").then_some(self.motion.to[i]);
+            let place = (i == APPS || !expanded || id == "tray").then_some(self.motion.to[i]);
             self.layers[i] = Some(
                 self.renderer
                     .texture_for(ui, pad, &mut self.editor, place)?,
@@ -156,8 +160,7 @@ impl Bar {
                 .as_ref()
                 .is_some_and(|l| l.ui.hits.iter().any(|h| h.id == self.hover))
             && self.expanded() != Some(i);
-        self.renderer
-            .backdrop(p, if over { 0xff0f0f15 } else { INK });
+        self.renderer.bar_backdrop(p, over, self.cfg.islands);
         if let Some(old) = &self.old[i]
             && progress < 1.
         {

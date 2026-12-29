@@ -326,11 +326,15 @@ impl Apps {
             Err(msg) => (msg, None),
         };
         self.set_menu(Menu {
-            name: name.into(),
+            name: crate::i18n::tr(name).into(),
             recent,
             app: Some(a.clone()),
             items: vec![Entry::new(
-                format!("Назад к «{}»", a.name),
+                crate::i18n::pick(
+                    format!("Назад к «{}»", a.name),
+                    format!("Back to {}", a.name),
+                    format!("返回“{}”", a.name),
+                ),
                 "",
                 "\u{e72b}",
                 None,
@@ -359,7 +363,7 @@ impl Apps {
         if !self.interactive || self.panel != "appmenu" {
             return false;
         }
-        self.menu.name = match reply {
+        self.menu.name = crate::i18n::tr(match reply {
             Ok(paths) if paths.is_empty() => "Нет недавних файлов",
             Ok(paths) => {
                 // Keep the original Back target in slot zero across the refresh.
@@ -378,7 +382,7 @@ impl Apps {
                 "Недавние файлы"
             }
             Err(msg) => msg,
-        }
+        })
         .into();
         true
     }

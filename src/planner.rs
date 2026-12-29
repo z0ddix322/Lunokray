@@ -3,6 +3,11 @@
 #[path = "planner_tests.rs"]
 mod tests;
 
+use crate::i18n::{
+    pick,
+    planner::{DateStyle, columns, date_pattern, date_text, full_date, weekdays},
+    tr,
+};
 use crate::ui::{Alarm, CARD, Cmd, Event, GREY, INK, Kind, Rect, Ui, WHITE};
 use chrono::{
     DateTime, Datelike, Local, Months, NaiveDate as Date, NaiveTime, SecondsFormat, Timelike, Utc,
@@ -21,44 +26,6 @@ const AMBER: u32 = 0xffffaa30;
 const BLUE: u32 = 0xff57c4ff;
 const GREEN: u32 = 0xff45d684;
 const COLORS: [u32; 5] = [BLUE, 0xfff8b84d, 0xfff482a5, GREEN, 0xffb699ff];
-const DAYS: [&str; 7] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-const WEEK: [&str; 7] = [
-    "Понедельник",
-    "Вторник",
-    "Среда",
-    "Четверг",
-    "Пятница",
-    "Суббота",
-    "Воскресенье",
-];
-const MONTH: [&str; 12] = [
-    "Январь",
-    "Февраль",
-    "Март",
-    "Апрель",
-    "Май",
-    "Июнь",
-    "Июль",
-    "Август",
-    "Сентябрь",
-    "Октябрь",
-    "Ноябрь",
-    "Декабрь",
-];
-const GEN: [&str; 12] = [
-    "января",
-    "февраля",
-    "марта",
-    "апреля",
-    "мая",
-    "июня",
-    "июля",
-    "августа",
-    "сентября",
-    "октября",
-    "ноября",
-    "декабря",
-];
 const TIME_LIMIT: u32 = 359999;
 const G_CAL: &str = "\u{e787}";
 const G_EDIT: &str = "\u{e70f}";
@@ -361,6 +328,7 @@ pub struct Planner {
     last_minute: i64,
     last_sec: i64,
     last_date: Date,
+    pub(crate) workspace_muted: bool,
 }
 
 impl Planner {
@@ -377,6 +345,7 @@ impl Planner {
             last_minute: -1,
             last_sec: -1,
             last_date: today(),
+            workspace_muted: false,
         }
     }
     pub fn open(&mut self, id: &str) -> Vec<Cmd> {
@@ -476,6 +445,7 @@ impl Planner {
         out.push(Cmd::Alarm(source, short(&msg, 140)));
         #[cfg(all(windows, not(test)))]
         if self.state.chime
+            && !self.workspace_muted
             && out
                 .iter()
                 .filter(|cmd| matches!(cmd, Cmd::Alarm(..)))
@@ -508,7 +478,11 @@ impl Planner {
             self.storage.dirty();
             self.notify(
                 Alarm::Timer,
-                format!("Таймер завершён  ·  {}", duration(self.state.duration)),
+                format!(
+                    "{}  ·  {}",
+                    tr("Таймер завершён"),
+                    duration(self.state.duration)
+                ),
                 &mut out,
             );
             refresh = true;
@@ -540,7 +514,7 @@ impl Planner {
                     let prefix = if day == time.date_naive() {
                         String::new()
                     } else {
-                        format!("{}  ", day.format("%d.%m"))
+                        format!("{}  ", day.format(date_pattern()))
                     };
                     self.notify(
                         Alarm::Calendar(day),
@@ -628,11 +602,32 @@ fn duration(s: u32) -> String {
 }
 fn elapsed(t: Duration) -> String {
     format!(
-        "{},{:02}",
+        "{}{}{:02}",
         duration(t.as_secs() as u32),
+        pick(',', '.', '.'),
         t.subsec_millis() / 10
     )
 }
+fn lap_label(count: usize) -> String {
+    format!(
+        "{}{}{}",
+        pick("Круг ", "Lap ", "第 "),
+        count,
+        pick("", "", " 次")
+    )
+}
+
+fn line_end(s: &str, width: usize) -> usize {
+    let mut used = 0;
+    for (i, c) in s.char_indices() {
+        used += columns(c);
+        if used > width && i != 0 {
+            return i;
+        }
+    }
+    s.len()
+}
+
 fn focus(id: &str) -> Cmd {
     Cmd::Focus(id.into())
 }
@@ -668,7 +663,7 @@ fn empty(ui: &mut Ui, Rect { x, y, w, h }: Rect, glyph: &str, title: &str, sub: 
     let mid = y + h / 2.;
     ui.icon(x, mid - 57., w, 31., glyph, 25., BLUE);
     ui.center(x, mid - 16., w, 24., title, 15., WHITE, 600);
-    for (i, s) in sub.lines().enumerate() {
+    for (i, s) in tr(sub).lines().enumerate() {
         ui.center(
             x + 12.,
             mid + 13. + 18. * i as f32,
@@ -738,6 +733,81 @@ fn split_task(s: &str) -> Result<(String, Option<NaiveTime>), &'static str> {
     Ok((title, time))
 }
 
+// Isolate a 24-hour time even when it touches Han characters, for example
+// “明天15:00看牙”. Only rewrite the time token, never full-width text in a title.
+fn separated_clock(s: &str) -> Option<String> {
+    fn digit(c: char) -> bool {
+        c.is_ascii_digit() || matches!(c, '０'..='９')
+    }
+    fn boundary(c: char) -> bool {
+        c.is_whitespace() || matches!(c, '\u{3400}'..='\u{9fff}' | '，' | '。' | '、')
+    }
+    for (i, colon) in s.match_indices([':', '：']) {
+        let left = &s[..i];
+        let right = &s[i + colon.len()..];
+        let before = left.trim_end_matches(digit);
+        let after = right.trim_start_matches(digit);
+        let hh = &left[before.len()..];
+        let mm = &right[..right.len() - after.len()];
+        if !(1..=2).contains(&hh.chars().count())
+            || mm.chars().count() != 2
+            || before.ends_with(|c| !boundary(c))
+            || after.starts_with(|c| !boundary(c))
+        {
+            continue;
+        }
+        let ascii = |part: &str| {
+            part.chars()
+                .map(|c| match c {
+                    '０'..='９' => (b'0' + (c as u32 - '０' as u32) as u8) as char,
+                    _ => c,
+                })
+                .collect::<String>()
+        };
+        let before = before.trim_end_matches(['，', '。', '、']).trim_end();
+        let after = after.trim_start_matches(['，', '。', '、']).trim_start();
+        return Some(format!("{before} {}:{} {after}", ascii(hh), ascii(mm)));
+    }
+    None
+}
+
+fn relative_word<'a>(word: &'a str, words: &mut Vec<&'a str>) -> Option<i64> {
+    let token = word.trim_matches([',', '.', '，', '。', '、']);
+    match token.to_lowercase().as_str() {
+        "сегодня" | "today" => return Some(0),
+        "завтра" => return Some(1),
+        "послезавтра" => return Some(2),
+        "tomorrow" => {
+            if let [.., day, after] = words.as_slice()
+                && day.eq_ignore_ascii_case("day")
+                && after.eq_ignore_ascii_case("after")
+            {
+                words.truncate(words.len() - 2);
+                if words.last().is_some_and(|s| s.eq_ignore_ascii_case("the")) {
+                    words.pop();
+                }
+                return Some(2);
+            }
+            return Some(1);
+        }
+        _ => {}
+    }
+    for (name, offset) in [("今天", 0), ("明天", 1), ("后天", 2)] {
+        if let Some(rest) = token
+            .strip_prefix(name)
+            .or_else(|| token.strip_suffix(name))
+        {
+            let rest = rest.trim_matches(['，', '。', '、']);
+            if !rest.is_empty() {
+                words.push(rest);
+            }
+            return Some(offset);
+        }
+    }
+    words.push(word);
+    None
+}
+
 // Only interpret a relative date in a new, timed reminder. Existing titles
 // (including a literal "завтра") must round-trip on the next edit.
 fn timed_task(
@@ -746,31 +816,33 @@ fn timed_task(
     base: Date,
     editing: bool,
 ) -> Result<(String, Option<NaiveTime>, Date), &'static str> {
+    let prepared = if !editing && s.contains([':', '：']) && !s.is_ascii() {
+        separated_clock(s)
+    } else {
+        None
+    };
+    let s = prepared.as_deref().unwrap_or(s);
     let (title, time) = split_task(s)?;
     if editing || time.is_none() {
         return Ok((title, time, selected));
     }
     let mut relative = None;
     let mut at_seen = false;
-    let mut words = Vec::new();
+    let mut words: Vec<&str> = Vec::new();
     for word in s.split_whitespace() {
         if !at_seen && time_token(word).is_some() {
-            if matches!(words.last().copied(), Some("в" | "В")) {
+            if words
+                .last()
+                .is_some_and(|w| matches!(*w, "в" | "В" | "在") || w.eq_ignore_ascii_case("at"))
+            {
                 words.pop();
             }
             at_seen = true;
             continue;
         }
-        let offset = match word.trim_matches([',', '.']).to_lowercase().as_str() {
-            "сегодня" => 0,
-            "завтра" => 1,
-            "послезавтра" => 2,
-            _ => {
-                words.push(word);
-                continue;
-            }
-        };
-        if relative.replace(offset).is_some() {
+        if let Some(offset) = relative_word(word, &mut words)
+            && relative.replace(offset).is_some()
+        {
             return Err("Укажите один день для напоминания");
         }
     }
@@ -807,7 +879,6 @@ impl Planner {
         let today = now.date_naive();
         let cal = &self.calendar;
         let day = cal.day;
-        let m = day.month0() as usize;
         let start = self.first_cell();
         let end = shift_month(month_start(day), 1);
         let rows = if (end - start).num_days() > 35 || end <= day {
@@ -822,7 +893,7 @@ impl Planner {
             12.,
             205.,
             36.,
-            &format!("{} {}", MONTH[m], day.year()),
+            &date_text(day, DateStyle::Month),
             18.,
             WHITE,
             600,
@@ -854,7 +925,7 @@ impl Planner {
             "Следующий месяц",
         );
         let cw = 390. / 7.;
-        for (i, d) in DAYS.iter().enumerate() {
+        for (i, d) in weekdays().iter().enumerate() {
             ui.center(12. + i as f32 * cw, 48., cw, 27., d, 12., GREY, 600);
         }
         let rh = 306. / rows as f32;
@@ -963,30 +1034,31 @@ impl Planner {
 
         let ids = self.day_items();
         let left = ids.iter().filter(|&&i| !self.state.todos[i].done).count();
-        let header = format!(
-            "{}, {} {}",
-            WEEK[day.weekday().num_days_from_monday() as usize],
-            day.day(),
-            GEN[m]
-        );
+        let header = date_text(day, DateStyle::Heading);
         let summary = if cal.editing.is_some() {
             "Редактирование дела".into()
         } else if let Ok((_, Some(at), when)) = timed_task(&cal.draft, day, today, false) {
             format!(
-                "Добавить на {} · {}",
-                when.format("%d.%m"),
+                "{}{} · {}",
+                pick("Добавить на ", "Add for ", "添加至 "),
+                when.format(date_pattern()),
                 at.format("%H:%M")
             )
         } else if ids.is_empty() {
             if day == today {
                 "Сегодня".into()
             } else {
-                format!("{} {} {}", day.day(), GEN[m], day.year())
+                full_date(day)
             }
         } else if left == 0 {
             "Всё выполнено".into()
         } else {
-            format!("Осталось {left} из {}", ids.len())
+            let total = ids.len();
+            pick(
+                format!("Осталось {left} из {total}"),
+                format!("{left} of {total} remaining"),
+                format!("剩余 {left} 项，共 {total} 项"),
+            )
         };
         ui.text(
             430.,
@@ -1062,7 +1134,7 @@ impl Planner {
                     ui.rect(443.3, y + 18.3, 15.4, 15.4, 8., CARD);
                 }
                 let w = if t.time.is_some() { 162. } else { 209. };
-                ui.button(
+                ui.raw_button(
                     &format!("p:edit-task:{i}"),
                     468.,
                     y + 3.,
@@ -1073,17 +1145,13 @@ impl Planner {
                 );
                 let body = t.title.trim();
                 let limit = if t.time.is_some() { 21 } else { 28 };
-                if body.chars().count() > limit {
-                    let mut at = body
-                        .char_indices()
-                        .nth(limit)
-                        .map(|x| x.0)
-                        .unwrap_or(body.len());
+                let mut at = line_end(body, limit);
+                if at < body.len() {
                     if let Some(space) = body[..at].rfind(' ').filter(|&p| p > at / 4) {
                         at = space;
                     }
-                    ui.text(472., y + 5., w - 5., 21., &body[..at], 13., fg, 600);
-                    ui.text(
+                    ui.raw_text(472., y + 5., w - 5., 21., &body[..at], 13., fg, 600);
+                    ui.raw_text(
                         472.,
                         y + 25.,
                         w - 5.,
@@ -1094,13 +1162,13 @@ impl Planner {
                         600,
                     );
                 } else {
-                    ui.text(472., y, w - 5., 52., body, 13.7, fg, 600);
+                    ui.raw_text(472., y, w - 5., 52., body, 13.7, fg, 600);
                 }
                 if t.done {
                     ui.line(
                         472.,
                         y + 26.,
-                        472. + (body.chars().count() as f32 * 7.).min(w - 5.),
+                        472. + (body.chars().map(columns).sum::<usize>() as f32 * 7.).min(w - 5.),
                         y + 26.,
                         1.,
                         DIM,
@@ -1153,7 +1221,11 @@ impl Planner {
         let label = if ids.is_empty() {
             "Таймер".into()
         } else {
-            format!("Дел на день · {}", ids.len())
+            format!(
+                "{} · {}",
+                pick("Дел на день", "Tasks", "当天任务"),
+                ids.len()
+            )
         };
         ui.text(468., 403., 133., 39., &label, 13., GREY, 600);
         ui.hit("p:clock", 462., 403., 135., 39., "Часы и таймер");
@@ -1344,7 +1416,7 @@ fn memotime(updated: &str) -> String {
         t.format(if t.date_naive() == today() {
             "%H:%M"
         } else {
-            "%d.%m"
+            date_pattern()
         })
         .to_string()
     } else {
@@ -1492,9 +1564,9 @@ impl Planner {
             if selected {
                 ui.rect(0., y, 148., 36., 12., RAISED);
             }
-            ui.button(&format!("p:folder:{i}"), 0., y, 148., 36., 12., name);
+            ui.raw_button(&format!("p:folder:{i}"), 0., y, 148., 36., 12., name);
             ui.icon(0., y, 31., 36., G_FOLDER, 15., COLORS[i % COLORS.len()]);
-            ui.text(
+            ui.raw_text(
                 31.,
                 y,
                 91.,
@@ -1581,13 +1653,13 @@ impl Planner {
                 ui.rect(158., y, 211., 65., 13., RAISED);
             }
             let mut lines = memo.body.lines().map(str::trim).filter(|s| !s.is_empty());
-            let title = lines.next().unwrap_or("Без названия");
+            let title = lines.next().unwrap_or_else(|| tr("Без названия"));
             let body = lines.next().unwrap_or(if memo.folder.is_empty() {
-                "Заметка"
+                tr("Заметка")
             } else {
                 &memo.folder
             });
-            ui.button(
+            ui.raw_button(
                 &format!("p:note:{i}"),
                 158.,
                 y,
@@ -1596,7 +1668,7 @@ impl Planner {
                 13.,
                 &short(title, 80),
             );
-            ui.text(
+            ui.raw_text(
                 168.,
                 y + 10.,
                 140.,
@@ -1616,13 +1688,13 @@ impl Planner {
                 GREY,
                 400,
             );
-            ui.text(168., y + 34., 191., 21., &short(body, 72), 12., GREY, 400);
+            ui.raw_text(168., y + 34., 191., 21., &short(body, 72), 12., GREY, 400);
         }
         scrollbar(ui, 366., 53., 398., n.scroll, ids.len(), 6);
         ui.rect(379., 0., 373., 456., 19., CARD);
         let book = self.grouped_name();
         let menu_name = if book.is_empty() {
-            "Без папки"
+            tr("Без папки")
         } else {
             book
         };
@@ -1630,7 +1702,7 @@ impl Planner {
             ui.button("p:move", 393., 14., 249., 33., 10., "Переместить в папку");
         }
         ui.icon(393., 14., 23., 33., G_FOLDER, 14., YELLOW);
-        ui.text(416., 14., 219., 33., menu_name, 13., GREY, 400);
+        ui.raw_text(416., 14., 219., 33., menu_name, 13., GREY, 400);
         if let Some(m) = active {
             if !trash {
                 icon(
@@ -1679,8 +1751,8 @@ impl Planner {
                 }
                 let mut tail = text;
                 loop {
-                    let end = tail.char_indices().nth(36).map_or(tail.len(), |t| t.0);
-                    ui.text(395., y, 341., 23., &tail[..end], 15., WHITE, 400);
+                    let end = line_end(tail, 36);
+                    ui.raw_text(395., y, 341., 23., &tail[..end], 15., WHITE, 400);
                     y += 23.;
                     if y >= 378. || end == tail.len() {
                         break;
@@ -1746,13 +1818,13 @@ impl Planner {
             ui.hit("p:move-list", 389., 48., 208., h, "");
             for (r, i) in (0..=folders.len()).skip(n.popup_scroll).take(8).enumerate() {
                 let name = if i == 0 {
-                    "Без папки"
+                    tr("Без папки")
                 } else {
                     &folders[i - 1]
                 };
                 let y = 58. + r as f32 * 33.;
-                ui.button(&format!("p:to:{i}"), 394., y, 195., 33., 9., name);
-                ui.text(400., y, 183., 33., name, 13., WHITE, 600);
+                ui.raw_button(&format!("p:to:{i}"), 394., y, 195., 33., 9., name);
+                ui.raw_text(400., y, 183., 33., name, 13., WHITE, 600);
             }
             scrollbar(ui, 592., 59., h - 22., n.popup_scroll, folders.len() + 1, 8);
         }
@@ -2087,12 +2159,7 @@ impl Planner {
             12..18 => "Добрый день",
             _ => "Добрый вечер",
         };
-        let shortdate = format!(
-            "{}, {} {}",
-            DAYS[today.weekday().num_days_from_monday() as usize],
-            today.day(),
-            GEN[today.month0() as usize]
-        );
+        let shortdate = date_text(today, DateStyle::Clock);
         ui.text(
             0.,
             0.,
@@ -2171,18 +2238,18 @@ impl Planner {
             "Длительность"
         } else if watch {
             if running {
-                "Идёт отсчёт"
+                pick("Идёт отсчёт", "Running", "正在计时")
             } else if time.is_zero() {
                 "Секундомер"
             } else {
-                "Пауза"
+                pick("Пауза", "Paused", "已暂停")
             }
         } else if running {
             "Осталось"
         } else if seconds == 0 {
             "Время вышло"
         } else if seconds != self.state.duration {
-            "Пауза"
+            pick("Пауза", "Paused", "已暂停")
         } else {
             "Таймер"
         };
@@ -2205,7 +2272,7 @@ impl Planner {
             if self.clock.count == 0 {
                 "мин : сек, сотые".into()
             } else {
-                format!("Круг {}", self.clock.count + 1)
+                lap_label(self.clock.count + 1)
             }
         } else {
             if !running {
@@ -2222,7 +2289,11 @@ impl Planner {
                 600,
             );
             if running {
-                format!("из {}", duration(self.state.duration))
+                format!(
+                    "{} {}",
+                    pick("из", "of", "总计"),
+                    duration(self.state.duration)
+                )
             } else {
                 "Изменить время".into()
             }
@@ -2282,7 +2353,7 @@ impl Planner {
                     356.,
                     117.,
                     40.,
-                    &format!("Круг {}", self.clock.count),
+                    &lap_label(self.clock.count),
                     13.,
                     GREY,
                     600,
@@ -2312,20 +2383,21 @@ impl Planner {
             let end = end.with_timezone(&Local);
             let d = end.date_naive();
             let date = if d == today {
-                "Сегодня".into()
+                tr("Сегодня").into()
             } else if d == adjust_day(today, 1) {
-                "Завтра".into()
+                tr("Завтра").into()
             } else {
-                format!("{} {}", d.day(), GEN[d.month0() as usize])
+                date_text(d, DateStyle::MonthDay)
             };
             let text = format!(
-                "{date} в {}  ·  {}",
+                "{date}{}{}  ·  {}",
+                pick(" в ", " at ", " "),
                 end.format("%H:%M:%S"),
-                if self.state.chime {
+                tr(if self.state.chime && !self.workspace_muted {
                     "Со звуком"
                 } else {
                     "Без звука"
-                }
+                })
             );
             ui.center(14., 356., 354., 40., &text, 13., GREY, 400);
         } else {
@@ -2335,7 +2407,7 @@ impl Planner {
                     ui,
                     &format!("p:set:{mins}"),
                     Rect::new(16. + i as f32 * 70.8, 360., 66.8, 31.),
-                    &format!("{mins} мин"),
+                    &format!("{mins} {}", pick("мин", "min", "分钟")),
                     if selected { 0xff3a3025 } else { 0 },
                     if selected { AMBER } else { GREY },
                 );
@@ -2343,7 +2415,7 @@ impl Planner {
         }
         ui.rect(0., 421., 382., 61., 17., CARD);
         let monday = adjust_day(today, -(today.weekday().num_days_from_monday() as i64));
-        for (i, label) in DAYS.iter().enumerate() {
+        for (i, label) in weekdays().iter().enumerate() {
             let day = adjust_day(monday, i as i64);
             let selected = day == today;
             let x = 10. + i as f32 * (372. / 7.);
@@ -2594,7 +2666,7 @@ impl Fraction {
             decimal = 0;
         }
         if decimal != 0 {
-            rendered.push(',');
+            rendered.push(pick(',', '.', '.'));
             rendered.push_str(format!("{decimal:0scale$}").trim_end_matches('0'));
         }
         if self.n < 0 && rendered != "0" {
@@ -2608,7 +2680,13 @@ fn normalize(input: &str) -> Option<String> {
         return None;
     }
     let lowered = input.trim().to_lowercase();
-    let mut it = lowered.chars().peekable();
+    let mut it = lowered
+        .chars()
+        .map(|c| match c {
+            '！'..='～' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            _ => c,
+        })
+        .peekable();
     let mut s = String::new();
     while let Some(c) = it.next() {
         match c {
@@ -2618,6 +2696,8 @@ fn normalize(input: &str) -> Option<String> {
             '×' => s.push('*'),
             '÷' => s.push('/'),
             'о' if s.ends_with('%') && it.next() == Some('т') => s.push('*'),
+            'o' if s.ends_with('%') && it.next() == Some('f') => s.push('*'),
+            '的' if s.ends_with('%') || s.ends_with(|c: char| c.is_ascii_digit()) => s.push('*'),
             c if c.is_whitespace() => {
                 while it.peek().is_some_and(|c| c.is_whitespace()) {
                     it.next();
@@ -2746,7 +2826,7 @@ fn pretty(s: &str) -> String {
     s.replace('*', "×")
         .replace('/', "÷")
         .replace('-', "−")
-        .replace('.', ",")
+        .replace(['.', ','], pick(",", ".", "."))
 }
 impl Calc {
     fn compute(&mut self, equal: bool) {
@@ -2929,7 +3009,7 @@ impl Planner {
             _ => 14.,
         };
         // The text backend centres the value so long results retain both ends.
-        ui.center(10., 58., 292., 23., &expr, 14., GREY, 400);
+        ui.raw_center(10., 58., 292., 23., &expr, 14., GREY, 400);
         ui.center(
             10.,
             81.,
@@ -2992,9 +3072,9 @@ impl Planner {
                 {
                     let y = 187. + j as f32 * 68.;
                     ui.rect(0., y, 312., 62., 14., CARD);
-                    ui.button(&format!("p:answer:{i}"), 0., y, 312., 62., 14., s);
-                    ui.text(10., y + 8., 292., 22., s, 13., GREY, 400);
-                    ui.text(10., y + 30., 292., 24., a, 16., WHITE, 600);
+                    ui.raw_button(&format!("p:answer:{i}"), 0., y, 312., 62., 14., s);
+                    ui.raw_text(10., y + 8., 292., 22., s, 13., GREY, 400);
+                    ui.raw_text(10., y + 30., 292., 24., a, 16., WHITE, 600);
                 }
                 scrollbar(ui, 309., 193., 252., calc.scroll, calc.history.len(), 4);
             }

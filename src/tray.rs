@@ -338,7 +338,7 @@ impl Tray {
         .enumerate()
         .map(|(i, s)| Item {
             key: i as _,
-            name: s.into(),
+            name: crate::i18n::tr(s).into(),
             icon: None,
             token: Some(i as u64),
         })
@@ -349,7 +349,7 @@ impl Tray {
             ui.app_icon(x, y, 24., icon);
         } else {
             ui.rect(x, y, 24., 24., 8., 0xff413955);
-            ui.center(
+            ui.raw_center(
                 x,
                 y,
                 24.,
@@ -442,7 +442,7 @@ impl Tray {
                 } else {
                     s.to_owned()
                 };
-                ui.center(x + 3., y + 36., side - 6., 21., &short, 10.8, WHITE, 500);
+                ui.raw_center(x + 3., y + 36., side - 6., 21., &short, 10.8, WHITE, 500);
             }
             if let Some(drag) = &self.drag
                 && drag.movable
@@ -477,7 +477,7 @@ impl Tray {
                 );
                 right = w - 90.;
             }
-            ui.text(
+            ui.raw_text(
                 3.,
                 184.,
                 right - 4.,
@@ -485,8 +485,9 @@ impl Tray {
                 self.drag
                     .as_ref()
                     .map(grid::Drag::hint)
+                    .map(crate::i18n::tr)
                     .or_else(|| active.map(|e| e.name.as_str()))
-                    .unwrap_or("Перетащите значок · ПКМ открывает меню"),
+                    .unwrap_or_else(|| crate::i18n::tr("Перетащите значок · ПКМ открывает меню")),
                 12.,
                 GREY,
                 400,

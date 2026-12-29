@@ -181,10 +181,20 @@ fn choose() -> Option<String> {
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog.SetTitle(w!("Открыть текст песни")).ok()?;
+        dialog
+            .SetTitle(crate::i18n::pick(
+                w!("Открыть текст песни"),
+                w!("Open lyrics"),
+                w!("打开歌词"),
+            ))
+            .ok()?;
         dialog
             .SetFileTypes(&[COMDLG_FILTERSPEC {
-                pszName: w!("Текст с отметками времени"),
+                pszName: crate::i18n::pick(
+                    w!("Текст с отметками времени"),
+                    w!("Synced lyrics"),
+                    w!("同步歌词"),
+                ),
                 pszSpec: w!("*.lrc"),
             }])
             .ok()?;

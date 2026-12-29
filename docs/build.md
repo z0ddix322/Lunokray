@@ -1,12 +1,12 @@
-# Сборка и проверка
+# Build and test Lunokray 2.8.0
 
-[К проекту](../README.md) · [Инструкция](../Памятка.md) · [Поведение в Windows](windows-11.md)
+[Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md) · [Privacy](privacy.md)
 
-## Окружение
+## Build on Windows x64
 
-Сборка 2.7.0 проверялась на Windows 11 x64 с Rust 1.101.0 под **x86_64-pc-windows-gnu**. Нужен **windres.exe** из MinGW-w64 в PATH. Скрипт `build.rs` собирает ресурсы Windows и компилирует три программы HLSL из `src/scenery.hlsl` через системный D3DCompile.
+Use the Rust GNU toolchain for `x86_64-pc-windows-gnu` with MinGW-w64 and `windres.exe` on your `PATH`. The crate uses the Rust 2024 edition. The Windows build script embeds the application manifest and icon and uses D3DCompile to compile the vertex, scene and snow shaders in `src/scenery.hlsl`.
 
-В PowerShell из корня проекта с установленным набором Rust GNU выполните
+Run these commands in PowerShell from the repository root with the x64 GNU toolchain selected.
 
 ```powershell
 rustc --version --verbose
@@ -14,9 +14,11 @@ Get-Command windres.exe
 cargo build --release --locked -j 1
 ```
 
-При стандартной конфигурации Cargo файл появится в `target\release\Lunokray.exe`. Если рабочий набор Rust имеет другую архитектуру, укажите набор GNU для x64 и соответствующий компоновщик. Зависимости зафиксированы в `Cargo.lock`. Для уже заполненного локального кэша доступен флаг `--offline`.
+Check that the reported host is `x86_64-pc-windows-gnu`. With Cargo's default target directory, the release binary is `target\release\Lunokray.exe`. If you use an explicit Cargo target, look under the matching target triple. The lockfile pins dependency versions. Add `--offline` if the required dependencies are already cached.
 
-## Тесты
+The release ZIP contains `Lunokray.exe`, this repository's `docs/guide.md` renamed to `Guide.md`, and `THIRD-PARTY-NOTICES.txt` at the archive root. The executable is also distributed separately. Leave the optional `review` feature off for release builds.
+
+## Check the source
 
 ```powershell
 cargo fmt --all -- --check
@@ -24,11 +26,11 @@ cargo clippy --locked --all-targets --all-features -j 1 -- -D warnings
 cargo test --locked --all-features -j 1 -- --test-threads=1
 ```
 
-Некоторые тесты используют настоящий оконный стол Windows и Media Foundation. В `tests/fixtures/motion.mp4` находится десятисекундный тестовый ролик с цветным квадратом и тишиной. Отдельные тесты с пометкой `ignored` зависят от устройств, тестовых программ или конкретных данных. Запускайте их по имени, изучив требования в исходниках.
+Some tests need a Windows desktop and Media Foundation. The ten-second `tests/fixtures/motion.mp4` fixture contains a moving colored square and silence. Read each ignored test's requirements before running it individually. These tests can require specific hardware, test apps or local fixtures.
 
-## Проверка интерфейса без замены панели
+## Render sample menus without replacing the taskbar
 
-Следующая команда отрисовывает тестовые окна и меню с демонстрационными данными. Она не включает автозапуск, не скрывает системную панель и не захватывает изображение рабочего стола. Подготовьте пустую папку и несколько сотен мегабайт свободного места.
+The preview uses sample data and renders offscreen. It leaves the Windows taskbar and sign-in settings alone. Allow several hundred megabytes for images, intermediate files and the JSON report. Use a fresh output directory for each run.
 
 ```powershell
 $dir = Join-Path $env:TEMP ("Lunokray-preview-" + [guid]::NewGuid())
@@ -41,11 +43,13 @@ $result.frames | Where-Object { !$_.same -or $_.diff_alpha -ne 0 }
 $result.interruptions | Where-Object { !$_.ok -or $_.drift_px -ge 0.01 }
 ```
 
-При успешной проверке три фильтра возвращают пустой результат. В папке остаются кадры и отчёт с данными о переходах, частичной перерисовке, кликах, прерывании анимаций и работе на разных масштабах.
+A passing report returns no rows from these three filters. Inspect the images as well. The report covers clicks, transitions, interrupted animations, partial redraws and rendering at multiple DPI scales.
 
-## Изолированные окна
+For language checks, set `LUNOKRAY_PREVIEW_LANGUAGE` in the preview process's environment to `en`, `zh-CN`, `ru` or `system`. The default preview is Russian. A normal launch uses the profile's display-language setting. Check long translated labels, date formats and user-entered names in all three languages.
 
-Для проверки настоящих окон, захвата мыши и миниатюр DWM соберите отладочный вариант с возможностями проверки. Запускайте его из отдельной рабочей директории.
+## Exercise native windows in isolation
+
+For mouse capture, DWM thumbnails and real window transitions, build with the `review` feature. Run the test from a separate working directory.
 
 ```powershell
 cargo build --locked --features review -j 1
@@ -57,16 +61,22 @@ if ($run.ExitCode -ne 0) { throw "Window test failed" }
 Get-Content -LiteralPath (Join-Path $dir 'acceptance.txt') -Encoding UTF8
 ```
 
-Тест создаёт отдельный неинтерактивный рабочий стол Win32 и временные окна. Сценарий дополнительных физических дисплеев выполняется только при наличии второго монитора. Обычная сборка для распространения не включает `--features review`.
+The optional `--check-menu` switch in a review build tests the desktop listener with event interception disabled. It verifies the desktop geometry, initial render and shutdown without acting on your files.
 
-## Карта проекта
+The `--check-ui` check creates temporary windows on a separate noninteractive Win32 desktop. Secondary-display scenarios require a second physical display. Sample renders cannot establish whether a browser exposes a particular player command, whether a monitor supports brightness control or whether Windows grants notification access.
 
-| Путь | Назначение |
+## Source map
+
+| Area | Files |
 | --- | --- |
-| `src/main.rs`, `src/shell.rs`, `src/displays.rs` | Жизненный цикл, восстановление Windows, дополнительные мониторы |
-| `src/apps/`, `src/drop_target.rs`, `src/displays/drops.rs` | Приложения, окна, OLE, закрепления, меню, порядок значков |
-| `src/keys.rs`, `src/taskbar/`, `src/tray/` | Сочетания, фокус, системный трей |
-| `src/draw.rs`, `src/layout.rs`, `src/window_fx.rs` | Отрисовка, геометрия, анимация окон |
-| `src/wallpaper.rs`, `src/scenery.hlsl` | Сцены рабочего стола и их анимация |
-| `src/sound.rs`, `src/outputs.rs`, `src/video.rs`, `src/browser.rs` | Устройства, медиасеансы и видео |
-| `src/verify.rs`, `src/acceptance.rs` | Тестовый рендер и оконные сценарии |
+| Startup, recovery and multiple displays | `src/main.rs`, `src/shell.rs`, `src/displays.rs` |
+| Launcher, pins, app menus, file drops and icon order | `src/apps.rs`, `src/apps/`, `src/drop_target.rs`, `src/displays/drops.rs` |
+| Hotkeys, focus, taskbar controls and tray | `src/keys.rs`, `src/taskbar/`, `src/tray/` |
+| Languages, display options and pointer schemes | `src/i18n.rs`, `src/i18n/`, `src/personal.rs`, `src/pointers.rs` |
+| Workspaces and layouts | `src/workspaces.rs`, `src/workspaces/` |
+| Optional desktop menus | `src/desktop_menu.rs`, `src/desktop_menu/` |
+| Rendering, panel styles and window animation | `src/draw.rs`, `src/layout.rs`, `src/themes.rs`, `src/window_fx.rs` |
+| Live wallpaper | `src/wallpaper.rs`, `src/scenery.hlsl` |
+| Audio devices, media sessions and video | `src/sound.rs`, `src/outputs.rs`, `src/video.rs`, `src/browser.rs` |
+| Calendar, reminders and notifications | `src/planner.rs`, `src/notices.rs`, `src/banner.rs` |
+| Render previews and native window checks | `src/verify.rs`, `src/acceptance.rs` |

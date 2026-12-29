@@ -1,78 +1,90 @@
 <p align="center">
-  <img src="docs/media/cover.png" width="100%" alt="Лунокрай · Панель задач для Windows 11 на фоне зимней ночи">
+  <img src="docs/media/cover.png" width="100%" alt="Lunokray, a Windows 11 taskbar with separate sections for apps, media, system controls and the clock">
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip"><img src="docs/media/download.png" width="30%" alt="Скачать Лунокрай для Windows 11 x64"></a>
-  &nbsp;
-  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/watch.png" width="29%" alt="Смотреть демо в MP4"></a>
-  &nbsp;
-  <a href="https://boosty.to/z0ddix"><img src="docs/media/support.png" width="37%" alt="Поддержать проект на Boosty"></a>
+  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip"><img src="docs/media/download.png" width="30%" alt="Download Lunokray for Windows 11 x64"></a>
+  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/watch.png" width="29%" alt="Watch the full demo as an MP4"></a>
+  <a href="https://boosty.to/z0ddix/donate"><img src="docs/media/support.png" width="37%" alt="Support development on Boosty"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/latest">Выпуск 2.7.0</a> ·
-  <a href="Памятка.md">Памятка</a> ·
-  <a href="docs/windows-11.md">Сравнение с Windows 11</a> ·
-  <a href="docs/build.md">Сборка из исходников</a>
+  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.8.0">Version 2.8.0</a> ·
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="docs/windows-11.md">Windows 11 features</a> ·
+  <a href="docs/privacy.md">Privacy</a> ·
+  <a href="docs/build.md">Build from source</a>
 </p>
 
-**Лунокрай** — русскоязычная панель задач для Windows 11. Приложения, музыка, быстрые настройки и часы собраны в четыре блока. Их можно переставить, выровнять по центру или сдвинуть влево. В полноэкранной игре или фильме панель уступает место изображению.
+**Lunokray** is a free taskbar for Windows 11, written in Rust. Keep your apps, music, sound output and calendar in one row. Drag the sections into your preferred order, give each menu its own style and use the same controls on every display.
 
-## Первый запуск
+<p align="center">
+  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/demo.gif" width="100%" alt="Lunokray in motion, from rearranging apps and previewing windows to changing the Quick settings layout"></a>
+</p>
 
-1. Скачайте [архив для Windows 11 x64](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip) и распакуйте в папку, где хотите хранить программу.
-2. Запустите **Lunokray.exe** от обычного пользователя. До выхода программы стандартная панель Windows будет скрыта на обслуживаемых экранах.
-3. Нажмите **Win**, чтобы открыть приложения. В **Ctrl + Alt + ,** можно настроить внешний вид, включить обои и автозапуск.
+The [full video](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4) also shows the desktop menu, workspaces, the calendar and the player. These examples use Lunokray’s renderer with sample apps and media.
 
-> [!TIP]
-> **Ctrl + Alt + F10** на 16 секунд возвращает панель Windows. **Ctrl + Alt + F12** закрывает «Лунокрай». Запасной вариант — запустить `Lunokray.exe --restore` из папки программы.
+## Try it on your desktop
 
-Исполняемый файл без цифровой подписи. Контрольные суммы находятся [рядом с архивом](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt). Перед обновлением завершите предыдущую версию. Настройки хранятся отдельно в `%LOCALAPPDATA%\Lunokray`.
+1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a permanent folder and run **Lunokray.exe** as your regular Windows user.
+2. Press **Win** for the launcher or **Ctrl + Alt + ,** for **Look and behavior**. The app follows the Windows display language. Choose English, Russian or Simplified Chinese under **Language and interface**. Other system languages default to English.
+3. Click the network icon for Quick settings. Try the speaker or headphones to change audio output. Turn on **Start at sign-in** when you are ready.
 
-## Окна под рукой
+**Press Ctrl + Alt + F12 to quit and restore the Windows taskbar.** For a quick look at the original taskbar, press **Ctrl + Alt + F10**. It returns to Lunokray after 16 seconds or when you repeat the shortcut.
 
-Наведите указатель на значок и задержите его на миниатюре. Окно появится в полный размер без переключения фокуса. Уведите мышь, чтобы продолжить работу, или щёлкните по изображению, чтобы перейти к этому окну.
+The executable is unsigned. [SHA-256 checksums](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt) accompany the release. To upgrade, quit Lunokray and replace the program files. Your settings, pins, workspaces and reminders live separately in `%LOCALAPPDATA%\Lunokray`.
 
-<img src="docs/media/windows.png" width="100%" alt="Три окна приложения. У каждого есть кнопки сворачивания, разворачивания и закрытия">
+## Keep track of every window
 
-**Перетащите ярлык** из Проводника в нужное место на панели. В меню приложений потяните плитку вниз. Ещё один вариант — штатная команда Windows «Закрепить на панели задач». Изменения из Проводника подхватываются автоматически. Порядок значков и закрепления в самом «Лунокрае» хранятся отдельно.
+<img src="docs/media/windows.png" width="100%" alt="Three live window thumbnails with individual minimize, maximize and close controls">
 
-<details>
-<summary><b>Как выглядит закрепление из меню приложений</b></summary>
+Click an active app to minimize its window. Click again to bring it back. Hover over a group to see its windows, then hold the pointer over a thumbnail for a full-size preview. Right-click a thumbnail for actions on just that window.
 
-<img src="docs/media/pinning.png" width="100%" alt="Внизу меню приложений показаны место вставки и ряд закреплённых значков">
-
-Перетащите плитку на нижнюю строку и отпустите её у метки. Если передумали, нажмите **Esc**. На самой панели обычная перетаскиваемая иконка сдвигает соседей. Удерживайте **Ctrl**, чтобы поменять местами два значка.
-
-</details>
-
-## Внешний вид, музыка и настройки
-
-<img src="docs/media/settings.png" width="100%" alt="Настройки стекла и обоев, плеер с обложкой и параметры панели задач">
-
-- **Живой рабочий стол.** Полярное сияние, закат, сапфировое небо и зимний домик. Добавьте свою фотографию или видео, включите снег и настройте скорость.
-- **Плеер.** Управляйте музыкой, выберите устройство вывода или вынесите видео поверх окон. Для локальных файлов доступны соседние серии из папки. Для браузера набор команд зависит от сайта и плеера.
-- **Несколько экранов.** Панель учитывает масштаб каждого экрана и полноэкранные окна без рамки. В настройках можно оставить её только на главном мониторе.
-- **Встроенные инструменты.** В календаре можно набрать «Прогулка завтра 18:30». Здесь же есть заметки, напоминания, калькулятор, секундомер и таймер.
-
-## Клавиши на каждый день
-
-| Клавиши | Действие |
+| Pin apps where you want them | Save a layout for each activity |
 | --- | --- |
-| **Win** или **Ctrl + Alt + Пробел** | Меню приложений |
-| **Win + T** / **Win + B** | Фокус на приложениях / в трее |
-| **Win + 1…9**, **Win + 0** | Открыть приложение по позиции на панели |
-| **Shift + F10** | Открыть меню выбранного значка |
-| **Ctrl + Alt + ,** | Вид и поведение |
-| **Ctrl + Alt + F12** | Выйти и вернуть панель Windows |
+| <img src="docs/media/pinning.png" alt="Dragging an app from the launcher to the pin strip"> | <img src="docs/media/spaces.png" alt="A workspace with a list of apps and a notification toggle"> |
+| Drop an app or shortcut on the Dock. Press **Win** while dragging to reveal the pin strip. Drag to reorder, or hold **Ctrl** as you drop to swap two icons. | Make up to nine workspaces. Choose apps, arrange their windows and save their positions. **Win + Alt + 1–9** launches a configured set. You can mute Lunokray reminders for that set. |
 
-Полный список команд и варианты запуска есть в [памятке](Памятка.md). Для работы с Win включите «Win открывает приложения». Перед установкой можно посмотреть [подробное сравнение с Windows 11](docs/windows-11.md) и [какие данные использует программа](docs/privacy.md).
+Unassigned workspace numbers keep their app menus. Lunokray also imports supported pins from Explorer. The [Windows 11 comparison](docs/windows-11.md) covers shortcuts, grouping, app-specific menus and where Windows still takes over.
 
-## Поддержать разработку
+## Make the bar yours
 
-«Лунокрай» можно скачать бесплатно. Если панель стала частью вашего рабочего стола, [поддержите проект на Boosty](https://boosty.to/z0ddix). Сумму выбираете вы.
+<img src="docs/media/settings.png" width="100%" alt="The style gallery, Quick settings with vertical sliders, and the media player">
 
-Ошибку можно описать в [Issues](https://github.com/z0ddix322/Lunokray/issues). Укажите версию Windows, число мониторов, масштаб и шаги для повторения. Перед отправкой закройте личные данные на скриншоте.
+- **Panel styles** lets you try seven designs on individual panels. Browse with arrows or the wheel, then click the preview to use that panel. **Apply to all** gives every panel the same style.
+- **Compact islands** puts network, volume, audio output and power together. Battery information depends on the device. Open Quick settings for the tray, keyboard layout, workspaces and notifications.
+- **Glass and wallpaper** includes an aurora, a snowy cabin and support for local pictures and videos. Add snowfall to your own background or pause it.
+- **Games and video** can cover the bar on their display, including borderless windows that fill the monitor. Other displays keep their own bar. Auto-hide at the bottom edge is optional.
+- **Media** follows Windows playback sessions. Use the player for local files, seek controls, lyrics and Picture in Picture. Browser PiP and episode navigation depend on the controls the browser and site expose. See the [video guide](docs/guide.md#browser-video-and-picture-in-picture).
 
-<sub>Windows 11 x64 · Rust · Win32 · Direct2D · Direct3D 11 · Интерфейс на русском языке</sub>
+## A desktop menu and 17 pointers
+
+<p align="center">
+  <img src="docs/media/context.gif" width="100%" alt="The desktop context menu opening View and New submenus, followed by a file menu with Cut, Copy and Rename">
+</p>
+
+Enable **Desktop context menu** in **Language and interface** to use Lunokray’s menu on the desktop and supported desktop files. **Shift + right-click** opens the Windows menu. Unsupported items and selections that cannot be checked in time also use Windows.
+
+<img src="docs/media/pointers.png" width="100%" alt="Seventeen original Lunokray pointers, including text, link, busy and resize shapes">
+
+Hover over the pointer samples in settings to try them inside Lunokray. Applying the supported shapes across Windows is a separate option that asks for confirmation. Turn it off or quit to restore your previous pointers.
+
+## Useful shortcuts
+
+| Keys | Action |
+| --- | --- |
+| **Win** or **Ctrl + Alt + Space** | Open the launcher |
+| **Win + T** / **Win + B** | Navigate the Dock / open the tray |
+| **Win + 1–9, 0** | Switch to an app by position |
+| **Alt + Shift + Left / Right** | Move the focused Dock or tray icon |
+| **Shift + F10** | Open the selected item’s menu |
+| **Ctrl + Alt + ,** | Open Look and behavior |
+| **Ctrl + Alt + F12** | Quit and restore the Windows taskbar |
+
+## Support Lunokray
+
+If you use Lunokray, you can [make a one-time donation on Boosty](https://boosty.to/z0ddix/donate). You choose the amount. The app is free to download.
+
+[Author on Boosty](https://boosty.to/z0ddix) · [Report an issue](https://github.com/z0ddix322/Lunokray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+
+For a bug report, include your Windows version, monitor count, display scaling and steps to reproduce the problem. Remove personal information from screenshots before posting.

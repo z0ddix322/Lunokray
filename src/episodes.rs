@@ -47,7 +47,12 @@ fn direction(label: &str, in_episode_group: bool) -> Option<bool> {
         | "включить следующую серию"
         | "next episode"
         | "play next episode"
-        | "go to next episode" => Some(true),
+        | "go to next episode"
+        | "下一集"
+        | "播放下一集"
+        | "转到下一集"
+        | "跳转到下一集"
+        | "下一话" => Some(true),
         "предыдущая серия"
         | "пред. серия"
         | "предыдущий эпизод"
@@ -61,11 +66,16 @@ fn direction(label: &str, in_episode_group: bool) -> Option<bool> {
         | "previous episode"
         | "prev episode"
         | "play previous episode"
-        | "go to previous episode" => Some(false),
-        "вперед" | "следующая" | "next" | "forward" if in_episode_group => {
+        | "go to previous episode"
+        | "上一集"
+        | "播放上一集"
+        | "转到上一集"
+        | "跳转到上一集"
+        | "上一话" => Some(false),
+        "вперед" | "следующая" | "next" | "forward" | "下一个" if in_episode_group => {
             Some(true)
         }
-        "назад" | "предыдущая" | "prev" | "previous" | "back" if in_episode_group => {
+        "назад" | "предыдущая" | "prev" | "previous" | "back" | "上一个" if in_episode_group => {
             Some(false)
         }
         _ => None,
@@ -88,10 +98,31 @@ fn episode_group(label: &str) -> bool {
             | "episode list"
             | "episode navigation"
             | "select episode"
+            | "剧集"
+            | "选集"
+            | "剧集列表"
+            | "选择剧集"
+            | "分集列表"
+            | "集数"
     )
 }
+fn chinese_episode(label: &str) -> Option<u32> {
+    let tail = label.strip_prefix('第')?;
+    let digits = tail
+        .strip_suffix('集')
+        .or_else(|| tail.strip_suffix('话'))?
+        .trim();
+    if digits.len() > 5 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 fn number(label: &str, in_episode_group: bool) -> Option<u32> {
     let clean = display_label(label);
+    if clean.starts_with('第') {
+        return chinese_episode(&clean);
+    }
     let mut parts = clean.split_whitespace();
     let first = parts.next()?;
     let digits = match (first, parts.next(), parts.next()) {
@@ -510,7 +541,13 @@ fn run(source: isize, title: &str, forward: bool) -> Option<EpisodeReply> {
     }
     let doc = video_document(&ctx, &host)?;
     let roles = [ITEMS, GROUPS].concat();
-    let entries = find(&ctx, &doc.el, &roles, &["сери", "эпизод", "episode"], false)?;
+    let entries = find(
+        &ctx,
+        &doc.el,
+        &roles,
+        &["сери", "эпизод", "episode", "集", "话"],
+        false,
+    )?;
     let direct = entries
         .iter()
         .any(|e| e.is(UIA_ButtonControlTypeId) && direction(&e.label, false) == Some(forward));
@@ -561,6 +598,8 @@ mod tests {
             "СЛЕДУЮЩАЯ СЕРИЯ →",
             "play next episode",
             "Следующий эпизод",
+            "下一集 →",
+            "播放下一集",
         ] {
             assert_eq!(direction(label, false), Some(true));
         }
@@ -568,10 +607,20 @@ mod tests {
             "Предыдущая серия",
             "← Перейти к предыдущему эпизоду",
             "Previous Episode",
+            "上一集",
+            "← 跳转到上一集",
         ] {
             assert_eq!(direction(label, false), Some(false));
         }
-        for label in ["Назад", "Вперёд", "Next", "Forward", "Back"] {
+        for label in [
+            "Назад",
+            "Вперёд",
+            "Next",
+            "Forward",
+            "Back",
+            "上一个",
+            "下一个",
+        ] {
             assert_eq!(direction(label, false), None);
             assert!(direction(label, true).is_some());
         }
@@ -583,10 +632,16 @@ mod tests {
             "Подписаться",
             "Сезон",
             "Предыдущий трек",
+            "下一页",
+            "下一集预告",
+            "购买下一集",
+            "快进10秒",
         ] {
             assert_eq!(direction(label, true), None);
         }
         assert!(episode_group("Навигация по сериям"));
+        assert!(episode_group("选集"));
+        assert!(episode_group("剧集列表"));
         assert!(!episode_group("Навигация"));
     }
     #[test]
@@ -594,6 +649,11 @@ mod tests {
         assert_eq!(number("Серия 12", false), Some(12));
         assert_eq!(number("04 серия", false), Some(4));
         assert_eq!(number("Episode #15", false), Some(15));
+        assert_eq!(number("第12集", false), Some(12));
+        assert_eq!(number("第 4 话", false), Some(4));
+        for label in ["第1季", "第12集预告", "第3.5集", "第1季 第2集", "第集"] {
+            assert_eq!(number(label, true), None);
+        }
         assert_eq!(number("32", false), None);
         assert_eq!(number("32", true), Some(32));
         assert_eq!(number("Сезон 2", true), None);

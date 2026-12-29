@@ -204,7 +204,7 @@ impl Drop for Surface {
         }
     }
 }
-type FontKey = (u32, u16, bool, bool, bool);
+type FontKey = (u32, u16, bool, bool, bool, crate::i18n::Language);
 /// Destination density can differ along the axes by a fraction of a pixel
 /// after the layout fits a compact taskbar or a partially scaled monitor.
 #[derive(Clone, Copy)]
@@ -427,6 +427,28 @@ impl Renderer {
             self.rt.Clear(None);
         }
     }
+    pub fn bar_backdrop(&self, p: Place, hover: bool, islands: bool) {
+        self.backdrop(p, if hover { 0xff0f0f15 } else { INK });
+        if !islands || p.alpha < 0.001 || p.h >= 132. || p.w <= 1. || p.h <= 1. {
+            return;
+        }
+        let Some(material) = &self.glass else { return };
+        // Keep the compact strip dark on bright wallpapers. Uncover the
+        // glass progressively, even when a transition is reversed mid-frame.
+        let t = ((132. - p.h) / 88.).clamp(0., 1.);
+        let mut b = color(if hover { 0xff15131c } else { 0xff0c0910 });
+        let strength = match material.key.0 {
+            1 => 0.55,
+            2 => 0.73,
+            _ => 0.9,
+        };
+        b.a = p.alpha * strength * t * t * (3. - 2. * t);
+        unsafe {
+            self.brush.SetColor(&b);
+            self.rt
+                .FillRoundedRectangle(&rounded(p.rect(), p.r), &self.brush);
+        }
+    }
     pub fn backdrop(&self, p: Place, c: u32) {
         if p.alpha > 0.001 && p.w > 1. && p.h > 1. {
             if let Some(glass) = &self.glass
@@ -609,7 +631,14 @@ impl Paint {
         icon: bool,
         multi: bool,
     ) -> Result<IDWriteTextFormat> {
-        let key = (size.to_bits(), weight, center, icon, multi);
+        let key = (
+            size.to_bits(),
+            weight,
+            center,
+            icon,
+            multi,
+            crate::i18n::language(),
+        );
         if let Some(fmt) = self.fmt.get(&key) {
             return Ok(fmt.clone());
         }
@@ -625,7 +654,7 @@ impl Paint {
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
-            w!("ru-ru"),
+            crate::i18n::pick(w!("ru-RU"), w!("en-US"), w!("zh-CN")),
         )?;
         fmt.SetWordWrapping(if multi {
             DWRITE_WORD_WRAPPING_WRAP
