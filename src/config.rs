@@ -1,0 +1,188 @@
+use crate::layout::IDS;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+pub const COLORS: [u32; 8] = [
+    0xffb397f9, 0xff77c8ff, 0xff7cdbc8, 0xff9de299, 0xffffd184, 0xffff996e, 0xffff99bf, 0xffdee5fa,
+];
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Config {
+    pub taskbar: crate::taskbar::Options,
+    pub order: [String; 4],
+    pub accent: usize,
+    pub motion: bool,
+    pub calm: bool,
+    pub themes: crate::themes::Selection,
+    pub windows_notices: bool,
+    pub notice_banners: bool,
+    pub music: bool,
+    pub start_key: bool,
+    pub seconds: bool,
+    pub hide_in_games: bool,
+    pub glass: bool,
+    pub glass_level: u8,
+    pub live_desktop: bool,
+    pub wallpaper_palette: u8,
+    pub wallpaper_speed: u8,
+    pub wallpaper_snow: bool,
+    pub winter_snow: bool,
+    pub wallpaper_paused: bool,
+    pub wallpaper_files: Vec<PathBuf>,
+    pub wallpaper_choice: Option<usize>,
+    pub auto_hide: bool,
+    pub compact: bool,
+    pub flat: bool,
+    pub bottom: f32,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            taskbar: Default::default(),
+            order: IDS.map(String::from),
+            accent: 0,
+            motion: true,
+            calm: false,
+            themes: Default::default(),
+            windows_notices: false,
+            notice_banners: true,
+            music: true,
+            start_key: true,
+            seconds: false,
+            hide_in_games: true,
+            glass: true,
+            glass_level: 2,
+            live_desktop: false,
+            wallpaper_palette: 0,
+            wallpaper_speed: 1,
+            wallpaper_snow: false,
+            winter_snow: true,
+            wallpaper_paused: false,
+            wallpaper_files: vec![],
+            wallpaper_choice: None,
+            auto_hide: false,
+            compact: false,
+            flat: false,
+            bottom: 4.,
+            other: Default::default(),
+        }
+    }
+}
+impl Config {
+    pub fn path() -> PathBuf {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Lunokray")
+    }
+    pub fn load(dir: &Path) -> Self {
+        let mut cfg: Self = fs::read_to_string(dir.join("preferences.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default();
+        if !IDS.iter().all(|key| cfg.order.iter().any(|id| id == key)) {
+            cfg.order = IDS.map(String::from);
+        }
+        if cfg.accent >= COLORS.len() {
+            cfg.accent = 0;
+        }
+        cfg.themes.validate();
+        cfg.bottom = cfg.bottom.clamp(2., 12.);
+        cfg.glass_level = cfg.glass_level.clamp(1, 3);
+        cfg.wallpaper_palette = cfg.wallpaper_palette.min(3);
+        cfg.wallpaper_speed = cfg.wallpaper_speed.min(2);
+        cfg.wallpaper_choice = cfg
+            .wallpaper_choice
+            .filter(|&i| i < cfg.wallpaper_files.len());
+        cfg
+    }
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join("preferences.new");
+        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(tmp, dir.join("preferences.json"))
+    }
+    pub fn sequence(&self) -> [usize; 4] {
+        std::array::from_fn(|i| IDS.iter().position(|s| *s == self.order[i]).unwrap_or(i))
+    }
+    pub fn material(&self) -> u8 {
+        if self.glass {
+            self.glass_level.clamp(1, 3)
+        } else {
+            0
+        }
+    }
+    /// Keep the optional overlay independent of the winter scene. Visiting
+    /// the snowy mountains must not change the other wallpapers.
+    pub fn snowfall(&self) -> bool {
+        if self.wallpaper_file().is_none() && self.wallpaper_palette == 3 {
+            self.winter_snow
+        } else {
+            self.wallpaper_snow
+        }
+    }
+    pub fn toggle_snowfall(&mut self) {
+        let on = !self.live_desktop || !self.snowfall();
+        if self.wallpaper_file().is_none() && self.wallpaper_palette == 3 {
+            self.winter_snow = on;
+        } else {
+            self.wallpaper_snow = on;
+        }
+        // Changing an effect must not resume a manually paused clip.
+        if !self.live_desktop
+            || (!on
+                && self
+                    .wallpaper_file()
+                    .is_some_and(|p| !crate::system::is_video(p)))
+        {
+            self.wallpaper_paused = false;
+        }
+        self.live_desktop = true;
+    }
+    pub fn wallpaper_file(&self) -> Option<&Path> {
+        self.wallpaper_choice
+            .and_then(|i| self.wallpaper_files.get(i))
+            .map(PathBuf::as_path)
+    }
+    pub fn color(&self) -> u32 {
+        COLORS[self.accent.min(7)]
+    }
+}
+fn programs() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join("Microsoft/Windows/Start Menu/Programs")
+}
+fn startup() -> PathBuf {
+    programs().join("Startup/Лунокрай.lnk")
+}
+pub fn auto() -> bool {
+    startup().is_file()
+}
+pub fn toggle_auto(dir: &Path) -> std::io::Result<()> {
+    use windows::Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+        UI::Shell::{IShellLinkW, ShellLink},
+    };
+    use windows::core::{HSTRING, Interface};
+    if auto() {
+        return fs::rename(startup(), dir.join("Автозапуск.lnk"));
+    }
+    // Portable builds have no installer or Start Menu shortcut. Always point
+    // to the current binary, including after a user moves or upgrades it.
+    let path = std::env::current_exe()?;
+    let dst = startup();
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let result = || -> windows::core::Result<()> {
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&HSTRING::from(path.as_os_str()))?;
+            if let Some(parent) = path.parent() {
+                link.SetWorkingDirectory(&HSTRING::from(parent.as_os_str()))?;
+            }
+            let persist: IPersistFile = link.cast()?;
+            persist.Save(&HSTRING::from(dst.as_os_str()), true)
+        }
+    };
+    result().map_err(|e| std::io::Error::other(e.to_string()))
+}

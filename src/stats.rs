@@ -1,0 +1,191 @@
+//! Rolling, in-memory geometry counters. No titles, queries, key codes, paths or media.
+use crate::{
+    bar::Bar,
+    layout::{Place, Row},
+    shell::{self, Screen},
+};
+use serde::Serialize;
+use std::{collections::VecDeque, fs, time::Instant};
+use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+#[derive(Default, Serialize)]
+pub struct Run {
+    pub from: String,
+    pub to: String,
+    pub frames: u32,
+    pub first_px: f32,
+    pub drift_px: f32,
+    pub edge_px: f32,
+    pub move_count: u32,
+    pub max_gap_ms: f32,
+    pub elapsed_ms: f32,
+    pub finished: bool,
+    #[serde(skip)]
+    pub previous: Option<Instant>,
+    #[serde(skip)]
+    pub started: Option<Instant>,
+    #[serde(skip)]
+    pub opener: Row,
+}
+#[derive(Default, Serialize)]
+pub struct Stats {
+    pub transitions: u32,
+    pub recent: VecDeque<Run>,
+}
+fn distance(a: Place, b: Place) -> f32 {
+    (a.x - b.x)
+        .abs()
+        .max((a.w - b.w).abs())
+        .max((a.bottom - b.bottom).abs())
+        .max((a.h - b.h).abs())
+}
+impl Stats {
+    pub fn start(&mut self, was: &str, id: &str, row: Row) {
+        self.transitions += 1;
+        if self.recent.len() >= 32 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(Run {
+            from: was.into(),
+            to: id.into(),
+            opener: row,
+            ..Default::default()
+        });
+    }
+    pub fn frame(&mut self, now: Instant, progress: f32, row: Row, hwnd: HWND, screen: &Screen) {
+        let Some(r) = self.recent.back_mut() else {
+            return;
+        };
+        if r.finished {
+            return;
+        }
+        if let Some(last) = r.previous {
+            r.max_gap_ms = r
+                .max_gap_ms
+                .max(now.saturating_duration_since(last).as_secs_f32() * 1000.);
+        }
+        if let Some(st) = r.started {
+            r.elapsed_ms = now.saturating_duration_since(st).as_secs_f32() * 1000.;
+        } else {
+            r.started = Some(now);
+        }
+        r.previous = Some(now);
+        let (sw, sh) = screen.logical();
+        for (i, p) in row.iter().enumerate() {
+            if r.frames == 0 && progress < 1. {
+                r.first_px = r.first_px.max(distance(*p, r.opener[i]) * screen.dpi);
+            }
+            if p.alpha < 0.7 {
+                continue;
+            }
+            r.drift_px = r
+                .drift_px
+                .max((p.bottom - r.opener[i].bottom).abs() * screen.dpi);
+            let edge = (-p.x)
+                .max(-p.rect().y)
+                .max(p.x + p.w - sw)
+                .max(p.bottom - sh);
+            r.edge_px = r.edge_px.max(edge * screen.dpi);
+        }
+        let mut b = RECT::default();
+        if !hwnd.is_invalid()
+            && unsafe { GetWindowRect(hwnd, &mut b) }.is_ok()
+            && (b.right - b.left, b.bottom - b.top, b.left, b.top) != screen.canvas()
+        {
+            r.move_count += 1;
+        }
+        r.frames += 1;
+        r.finished = progress >= 1.;
+    }
+}
+impl Bar {
+    pub fn health(&self) {
+        let (w, h, x, y) = self.screen.canvas();
+        let pixels = self.renderer.surface.pixels();
+        let px = |xx: i32, yy: i32| -> u8 {
+            if xx < 0 || yy < 0 || xx >= w || yy >= h {
+                return 0;
+            }
+            pixels
+                .get(((xx + w * yy) * 4 + 3) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
+        let mut rects = Vec::new();
+        let mut solid = true;
+        for (i, p) in self.shown.iter().enumerate() {
+            if p.alpha < 0.7 {
+                continue;
+            }
+            let mut q = p.rect();
+            q.y += self.visibility.presented;
+            let scale = self.screen.dpi;
+            let (l, t, ww, hh) = (
+                (q.x * scale).round() as i32,
+                (q.y * scale).round() as i32,
+                (q.w * scale).round() as i32,
+                (q.h * scale).round() as i32,
+            );
+            if px(l + ww / 2, t + hh / 2) < if self.cfg.glass { 90 } else { 240 } {
+                solid = false
+            }
+            rects.push((i, l + x, t + y, ww, hh));
+        }
+        let (owner, native) = shell::shell_state();
+        let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let displays=self.displays.iter().map(|(h,s)|{
+            let handle=HWND(*h as _);
+            let mut r=RECT::default();
+            let placed=unsafe{GetWindowRect(handle,&mut r)}.is_ok()
+                && (r.right-r.left,r.bottom-r.top,r.left,r.top)==s.canvas();
+            serde_json::json!({"Bounds":[s.left,s.top,s.width,s.height],"Dpi":s.dpi,
+                "Active":handle==self.hwnd,"Placed":placed,"Shown":unsafe{IsWindowVisible(handle).as_bool()},
+                "Fullscreen":!self.safe && s.covered_fullscreen()})
+        }).collect::<Vec<_>>();
+        let (icons, ready, large) = self.apps.icon_counts();
+        let mut document = serde_json::json!({
+            "Displays":displays,"SystemTrays":shell::tray_states(),
+            "Time":chrono::Local::now().to_rfc3339(),"Version":env!("CARGO_PKG_VERSION"),"Runtime":"Rust",
+            "PID":std::process::id(),"Guard":self.guard.as_ref().map(|g|g.id()),"AtLogon":self.auto,
+            "Bounds":[x,y,w,h],"Content":rects,"WindowVisible":visible&&self.visible,"Panel":self.page,
+            "KeyboardFocus":unsafe{GetForegroundWindow()==self.hwnd},
+            "FieldFocus":unsafe{windows::Win32::UI::Input::KeyboardAndMouse::GetFocus()==self.hwnd},
+            "CanReturn":self.previous_window.is_some(),"Start":self.keys.as_ref().is_some_and(|k|k.active()),
+            "Shortcuts":self.keys.as_ref().map(|k|k.labels),"HitTest":solid,
+            "FreeEdges":(0..w).all(|i|px(i,0)==0&&px(i,h-1)==0)&&(0..h).all(|i|px(0,i)==0&&px(w-1,i)==0),
+            "Tray":{"Owner":owner,"Visible":native},"Animation":self.stats,"Frames":self.frame_count,"Partial":self.small_frames,
+            "Audio":self.sound.available(),"Playing":self.sound.playing(),"Dpi":self.screen.dpi,
+            "BrowserPlayers":self.pip.count(),"BrowserQuick":self.pip.quick().is_some(),
+            "BrowserArt":self.pip.has_art(),"LivePreview":self.pip.live(),
+            "BrowserMini":self.pip.quick().is_some_and(|p|p.mini.is_some()),
+            "EpisodeToolbar":self.mini_bar.visible(),"EpisodeBusy":self.episode_pending.is_some(),
+            "TrayItems":self.tray.items.len(),"TrayImages":self.tray.items.iter().filter(|e|e.icon.is_some()).count(),
+            "Outputs":self.routing.devices.len(),"CurrentOutputs":self.routing.devices.iter().filter(|e|e.current).count(),
+            "WindowCards":self.peek.as_ref().map_or(0,|p|p.shown()),"WindowThumbnails":self.peek.as_ref().map_or(0,|p|p.live()),
+            "GuardReady":self.ready_tray,"Uptime":self.session.elapsed().as_secs()
+        });
+        document["Visibility"] = serde_json::json!({"AutoHide":self.cfg.auto_hide,"HideInGames":self.cfg.hide_in_games,"Fullscreen":self.visibility.fullscreen,"Sliding":self.visibility.moving(),"Offset":self.visibility.presented});
+        document["Glass"] = serde_json::json!({"Enabled":self.cfg.glass,"Level":self.cfg.glass_level,"Active":self.renderer.glass_active()});
+        document["Wallpaper"] = self.wall.report(&self.cfg);
+        document["Features"] = serde_json::json!({
+            "Theme":self.cfg.themes.name(), "Overrides":self.cfg.themes.overrides(),
+            "UseSystemNotifications":self.cfg.windows_notices, "Banners":self.cfg.notice_banners,
+            "Motion":self.cfg.motion, "Calm":self.cfg.calm, "WindowTransition":self.apps.window_fx.running(),
+            "AudioTab":if self.routing.flow==crate::outputs::Flow::Input{"Input"}else{"Output"},
+            "BrightnessAvailable":self.devices.state.brightness.is_some(),
+            "WindowPreview":self.peek.as_ref().is_some_and(|p| p.large_visible()),
+            "IconDrag":self.apps.drag_active()
+        });
+        let (pinned, windows, complete) = self.apps.pin_status();
+        document["Pins"] = serde_json::json!({"Pinned":pinned,"Windows":windows,
+            "Complete":complete,"DropTargets":self.drop_targets});
+        document["DockIcons"] =
+            serde_json::json!({"Total":icons,"Ready":ready,"LargeOrVector":large});
+        if let Ok(bytes) = serde_json::to_vec_pretty(&document) {
+            let path = self.data.join("health.tmp");
+            if fs::write(&path, bytes).is_ok() {
+                let _ = fs::rename(path, self.data.join("health.json"));
+            }
+        }
+    }
+}
