@@ -1,0 +1,112 @@
+/* Keep every selector private to Lunokray. Shell themes own all other UI. */
+.lk-island, .lk-popup {
+    border: 1px solid rgba(202, 209, 250, 0.21);
+    box-shadow: 0 3px 11px 0 rgba(0, 0, 12, 0.23);
+    font-size: 13px;
+    font-weight: 500;
+}
+.lk-island {
+    padding: 0 5px;
+}
+.lk-popup {
+    padding: 11px;
+}
+.lk-body {
+    spacing: 7px;
+}
+.lk-line {
+    spacing: 9px;
+}
+.lk-tight {
+    spacing: 4px;
+}
+.lk-title {
+    font-size: 16px;
+    font-weight: 700;
+    padding-left: 5px;
+}
+.lk-small {
+    font-size: 11px;
+    font-weight: 500;
+}
+.lk-caption {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 6px 1px;
+}
+.lk-card {
+    border-radius: 13px;
+    padding: 8px;
+    background-color: rgba(165, 170, 197, 0.11);
+}
+.lk-bold {
+    font-weight: 700;
+}
+.lk-separator {
+    width: 1px;
+    margin: 0 4px;
+    background-color: rgba(164, 170, 194, 0.34);
+}
+.lk-tile, .lk-action, .lk-option, .lk-preview {
+    transition-duration: 110ms;
+    border-radius: 100px;
+    padding: 0;
+}
+.lk-action {
+    width: 32px;
+    height: 32px;
+}
+.lk-option {
+    padding: 7px 9px;
+    border-radius: 11px;
+}
+.lk-preview {
+    padding: 4px;
+    border-radius: 10px;
+}
+.lk-dark .lk-action:hover, .lk-dark .lk-option:hover, .lk-dark .lk-preview:hover,
+.lk-dark .lk-tile:hover, .lk-dark .lk-tile:focus, .lk-dark .lk-action:focus,
+.lk-dark .lk-option:focus, .lk-dark .lk-selected {
+    background-color: rgba(255, 255, 255, 0.13);
+}
+.lk-light .lk-action:hover, .lk-light .lk-option:hover, .lk-light .lk-preview:hover,
+.lk-light .lk-tile:hover, .lk-light .lk-tile:focus, .lk-light .lk-action:focus,
+.lk-light .lk-option:focus, .lk-light .lk-selected {
+    background-color: rgba(8, 12, 30, 0.12);
+}
+.lk-tile:active, .lk-action:active, .lk-option:active, .lk-tile:drop {
+    background-color: rgba(173, 147, 255, 0.25);
+}
+.lk-action:insensitive {
+    color: #858598;
+}
+.lk-entry {
+    padding: 9px 12px;
+    border: 1px solid rgba(161, 168, 206, 0.33);
+    border-radius: 12px;
+    background-color: rgba(120, 122, 160, 0.16);
+    caret-size: 1px;
+    selected-color: #11121c;
+    selection-background-color: #c4b4ff;
+    box-shadow: none;
+}
+.lk-entry:focus {
+    border-color: rgba(193, 176, 253, 0.85);
+    box-shadow: none;
+}
+.lk-date {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 5px 0;
+    border-radius: 14px;
+    text-align: center;
+}
+.lk-progress {
+    spacing: 2px;
+}
+.lk-progress > StWidget {
+    border-radius: 9px;
+}
+.lk-preview:hover, .lk-preview:focus, .lk-tile:drop {
+    box-shadow: inset 0 0 0 1px rgba(185, 176, 246, 0.55);
+}

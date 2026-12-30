@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Lunokray
+Name[ru]=Лунокрай
+GenericName=Desktop panel
+GenericName[ru]=Панель рабочего стола
+GenericName[zh_CN]=桌面面板
+Comment=Open apps, switch windows, find files and control music
+Comment[ru]=Запускайте приложения, переключайте окна, ищите файлы и управляйте музыкой
+Comment[zh_CN]=启动应用、切换窗口、搜索文件和控制播放
+Exec=lunokray
+TryExec=lunokray
+Icon=io.github.z0ddix322.Lunokray
+Terminal=false
+StartupNotify=false
+Categories=Settings;DesktopSettings;
+Keywords=Dock;Panel;Taskbar;Launcher;Search;
+Keywords[ru]=Док;Панель;Приложения;Поиск;Лунокрай;
+Keywords[zh_CN]=面板;任务栏;启动器;搜索;
+Actions=Settings;
+
+[Desktop Action Settings]
+Name=Settings
+Name[ru]=Настройки
+Name[zh_CN]=设置
+Exec=lunokray --settings

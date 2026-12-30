@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.lunokray" path="/org/gnome/shell/extensions/lunokray/">
+    <key name="pinned-apps" type="as">
+      <default>[]</default>
+      <summary>Local favorites, initially inherited from GNOME</summary>
+    </key>
+    <key name="panel-height" type="i">
+      <range min="36" max="84"/>
+      <default>46</default>
+      <summary>Capsule height in logical pixels</summary>
+    </key>
+    <key name="icon-size" type="i">
+      <range min="18" max="64"/>
+      <default>28</default>
+      <summary>Application icon size, constrained by the height of the taskbar</summary>
+    </key>
+    <key name="margin" type="i">
+      <range min="0" max="112"/>
+      <default>8</default>
+      <summary>Bottom margin in logical pixels</summary>
+    </key>
+    <key name="gap" type="i">
+      <range min="2" max="24"/>
+      <default>8</default>
+      <summary>Space between capsules</summary>
+    </key>
+    <key name="block-order" type="as">
+      <default>['apps', 'media', 'system', 'clock']</default>
+      <summary>Capsules from left to right</summary>
+    </key>
+    <key name="block-styles" type="a{s(si)}">
+      <default>{}</default>
+      <summary>Optional per-capsule colors and opacity, inherited by their menus</summary>
+    </key>
+    <key name="color" type="s">
+      <default>'#131625'</default>
+      <summary>Taskbar and menu color</summary>
+    </key>
+    <key name="accent" type="s">
+      <default>'#b397f9'</default>
+      <summary>Highlight color</summary>
+    </key>
+    <key name="opacity" type="i">
+      <range min="0" max="100"/>
+      <default>95</default>
+      <summary>Background opacity as a percentage</summary>
+    </key>
+    <key name="reserve-space" type="b">
+      <default>true</default>
+      <summary>Keep maximized windows above the bar</summary>
+    </key>
+    <key name="all-monitors" type="b">
+      <default>true</default>
+      <summary>Display the bar on all monitors</summary>
+    </key>
+    <key name="show-player" type="b">
+      <default>true</default>
+      <summary>Show the media capsule</summary>
+    </key>
+    <key name="show-previews" type="b">
+      <default>true</default>
+      <summary>Show window previews on hover</summary>
+    </key>
+    <key name="animations" type="b">
+      <default>true</default>
+      <summary>Animate popovers and application icons</summary>
+    </key>
+    <key name="clock-24h" type="b">
+      <default>true</default>
+      <summary>Use the 24-hour clock</summary>
+    </key>
+    <key name="show-seconds" type="b">
+      <default>false</default>
+      <summary>Include seconds on the clock</summary>
+    </key>
+    <key name="file-search" type="b">
+      <default>true</default>
+      <summary>Search for local file names in the launcher</summary>
+    </key>
+    <key name="home-only" type="b">
+      <default>false</default>
+      <summary>Limit file search to the home directory</summary>
+    </key>
+    <key name="language" type="s">
+      <choices><choice value="auto"/><choice value="en"/><choice value="ru"/><choice value="zh"/></choices>
+      <default>'auto'</default>
+      <summary>Interface language</summary>
+    </key>
+    <key name="workspaces" type="a(sas)">
+      <default>[]</default>
+      <summary>Workspace names and desktop application IDs in launch order</summary>
+    </key>
+    <key name="workspace-keys" type="b">
+      <default>false</default>
+      <summary>Register shortcuts only for configured workspaces</summary>
+    </key>
+    <key name="lunokray-group-1" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;1']</default>
+      <summary>Launch workspace 1</summary>
+    </key>
+    <key name="lunokray-group-2" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;2']</default>
+      <summary>Launch workspace 2</summary>
+    </key>
+    <key name="lunokray-group-3" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;3']</default>
+      <summary>Launch workspace 3</summary>
+    </key>
+    <key name="lunokray-group-4" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;4']</default>
+      <summary>Launch workspace 4</summary>
+    </key>
+    <key name="lunokray-group-5" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;5']</default>
+      <summary>Launch workspace 5</summary>
+    </key>
+    <key name="lunokray-group-6" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;6']</default>
+      <summary>Launch workspace 6</summary>
+    </key>
+    <key name="lunokray-group-7" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;7']</default>
+      <summary>Launch workspace 7</summary>
+    </key>
+    <key name="lunokray-group-8" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;8']</default>
+      <summary>Launch workspace 8</summary>
+    </key>
+    <key name="lunokray-group-9" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;9']</default>
+      <summary>Launch workspace 9</summary>
+    </key>
+    <key name="lunokray-launcher" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;space']</default>
+      <summary>Open Lunokray</summary>
+    </key>
+    <key name="lunokray-preferences" type="as">
+      <default>['&lt;Control&gt;&lt;Alt&gt;comma']</default>
+      <summary>Open Lunokray preferences</summary>
+    </key>
+  </schema>
+</schemalist>

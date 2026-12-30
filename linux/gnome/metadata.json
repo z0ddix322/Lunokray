@@ -1,0 +1,9 @@
+{
+  "uuid": "lunokray@z0ddix322.github.io",
+  "name": "Lunokray",
+  "description": "A floating taskbar for apps, windows, music and quick controls. Use the launcher to search apps and local files.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1,
+  "settings-schema": "org.gnome.shell.extensions.lunokray",
+  "url": "https://github.com/z0ddix322/Lunokray"
+}

@@ -10,13 +10,14 @@
 
 <p align="center">
   <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.10.8">What’s new in 2.10.8</a> ·
+  <a href="#linux-preview">Linux preview</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
   <a href="docs/build.md">Build from source</a>
 </p>
 
-**Lunokray** is a free Windows 11 taskbar built in Rust. Press **Win** to find a file, hover over an app to preview its windows, or switch audio devices without leaving the bar. Arrange the Dock, player, system tray and clock in any order. Each display uses its own scale.
+**Lunokray** is a free taskbar for Windows 11, with a [preview for Linux](#linux-preview). The Windows app is written in Rust. Press **Win** to find a file, hover over an app to preview its windows, or switch audio devices without leaving the bar. Arrange the Dock, player, system tray and clock in any order. Each display uses its own scale.
 
 [Local file search](#find-a-file-by-name) · [Custom glass colors](#make-the-bar-yours) · [Window sizing](#work-across-displays) · [Notification controls](#music-video-and-notifications)
 
@@ -26,7 +27,7 @@
 
 The [50-second demo](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4) shows the launcher, desktop menus, workspaces, calendar and player with sample apps and media.
 
-## Get started
+## Get started on Windows
 
 1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a folder you want to keep and run **Lunokray.exe** under your regular Windows account.
 2. Press **Win** to open the launcher. Try a file name or an app. Click the network icon for Quick settings or the speaker to switch audio devices.
@@ -110,10 +111,27 @@ In **Look and behavior → Pointers**, preview four palettes and choose a size f
 | **Ctrl + Alt + ,** | Open Look and behavior |
 | **Ctrl + Alt + F12** | Quit and restore the Windows taskbar |
 
+## Linux preview
+
+[**Download 0.1.0 for Linux x86-64**](https://github.com/z0ddix322/Lunokray/releases/tag/linux-v0.1.0) · [Installation and desktop compatibility](linux/README.md)
+
+<p align="center">
+  <a href="linux/README.md"><img src="docs/media/linux.png" width="100%" alt="Lunokray on GNOME Shell with an open media player, pinned apps, system controls and the clock on a purple desktop"></a>
+</p>
+
+The first Linux preview brings the Dock, local file search, window groups, media controls, app sets and per-display sizing to Linux. The screenshot shows the GNOME extension with a sample player.
+
+| Desktop | Choose this download |
+| --- | --- |
+| GNOME Shell 45–50 | GNOME extension ZIP |
+| KDE Plasma 6, Xfce and other X11 desktops, Sway | Debian or Ubuntu package, or the portable tarball with its dependencies |
+
+Window controls depend on your compositor. The preview keeps your current desktop panels in place. [See which features are available on each desktop](linux/README.md#choose-your-desktop).
+
 ## Support Lunokray
 
 Lunokray is free to download. If it makes your desktop easier to use, you can [support development with a one-time donation on Boosty](https://boosty.to/z0ddix/donate). You choose the amount.
 
 [Author on Boosty](https://boosty.to/z0ddix) · [Report an issue](https://github.com/z0ddix322/Lunokray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
-For a bug report, include your Windows version, monitor count, display scaling and steps to reproduce the problem. Remove personal information from screenshots before posting.
+For a bug report, include your OS version, Linux desktop and session type if applicable, monitor count, display scaling and steps to reproduce the problem. Remove personal information from screenshots before posting.

@@ -1,0 +1,13 @@
+[package]
+name = "lunokray-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Local desktop services for Lunokray on Linux"
+publish = false
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+strip = "symbols"
+codegen-units = 1
