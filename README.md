@@ -14,7 +14,8 @@
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
-  <a href="docs/build.md">Build from source</a>
+  <a href="docs/build.md">Build from source</a> ·
+  <a href="#license">License</a>
 </p>
 
 **Lunokray** is a free taskbar for Windows 11, with a [preview for Linux](#linux-preview). The Windows app is written in Rust. Press **Win** to find a file, hover over an app to preview its windows, or switch audio devices without leaving the bar. Arrange the Dock, player, system tray and clock in any order. Each display uses its own scale.
@@ -127,6 +128,12 @@ The first Linux preview brings the Dock, local file search, window groups, media
 | KDE Plasma 6, Xfce and other X11 desktops, Sway | Debian or Ubuntu package, or the portable tarball with its dependencies |
 
 Window controls depend on your compositor. The preview keeps your current desktop panels in place. [See which features are available on each desktop](linux/README.md#choose-your-desktop).
+
+## License
+
+Lunokray is source-available under the [Apache License 2.0 with the Commons Clause v1.0](LICENSE). You can use it for free at home or at work, modify it and share it under these terms. Keep the license, the Commons Clause and applicable notices with your copies, and mark any files you change.
+
+**Selling Lunokray requires [separate permission from the author](https://github.com/z0ddix322/Lunokray/issues/new?title=Commercial%20license%20request).** This also applies to paid products or services whose value comes entirely or substantially from Lunokray’s functionality. See the [Commons Clause FAQ](https://commonsclause.com/) for examples. [Third-party components](THIRD-PARTY-NOTICES.txt) retain their own licenses.
 
 ## Support Lunokray
 
