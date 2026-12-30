@@ -2,7 +2,7 @@
 //! No path reconstruction, registry writes, shortcut simulation or file deletion.
 use super::{
     health::Fallback,
-    input::{Site, modified},
+    input::{Site, modified, pointer_busy},
     model::{Action, Background, Flyout, Selection, Sort, Target},
 };
 use crate::{i18n::tr, system};
@@ -32,6 +32,7 @@ use windows::{
     core::{HSTRING, Interface, PCWSTR, s, w},
 };
 
+mod batch;
 mod explorer;
 #[cfg(feature = "review")]
 mod inspect;
@@ -53,7 +54,8 @@ pub(super) struct Plan {
     location: Option<IShellItem>,
     selection: Option<IShellItemArray>,
 }
-const MAX_SELECTED: u32 = 32;
+// Above this size, prefer two Shell ID arrays to a round trip per item.
+const BATCH_THRESHOLD: u32 = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -63,7 +65,7 @@ enum Hit {
 fn supported(hit: Hit, count: i32) -> bool {
     match hit {
         Hit::Background => count == 0,
-        Hit::Selected => (1..=MAX_SELECTED as i32).contains(&count),
+        Hit::Selected => count > 0,
     }
 }
 enum PointTarget {
@@ -209,7 +211,7 @@ impl Resolver {
     fn hit(&self, site: Site, current: &impl Fn() -> bool) -> Option<Hit> {
         // UI Automation can still resolve the just-hidden layered popup.
         // Query the live desktop again before taking the Shell fallback.
-        let valid = || current() && site.current() && !modified();
+        let valid = || current() && site.current() && !pointer_busy();
         match probe_point(|| self.locate(site), valid)? {
             PointTarget::Unsupported => None,
             PointTarget::Background => Some(Hit::Background),
@@ -333,30 +335,62 @@ impl Resolver {
                 .then_some((view, list, bounds))
         }
     }
-    // A drag is already selected. Never hit-test the destination as a file
-    // or change selection to accommodate a background or stale source.
-    pub fn drag_source(&mut self, site: Site) -> Option<Plan> {
-        if site.explorer() || !site.attached() {
+    // Never reselect or resolve the drop target. A stationary mouse chord
+    // may also request an empty background menu, a file drag never may.
+    fn origin(&self, site: Site) -> Option<Hit> {
+        match self.locate(site)? {
+            PointTarget::Background => Some(Hit::Background),
+            PointTarget::Icon(icon) => icon.selected()?.then_some(Hit::Selected),
+            PointTarget::Item(item) => unsafe {
+                item.CurrentIsSelected()
+                    .ok()?
+                    .as_bool()
+                    .then_some(Hit::Selected)
+            },
+            PointTarget::Unsupported => None,
+        }
+    }
+
+    pub fn drag_source(&mut self, site: Site, held: bool) -> Option<Plan> {
+        if !site.attached() {
             return None;
         }
-        let list::Target::Item(icon) = list::detect(site.list(), site.point)? else {
-            return None;
-        };
-        if !icon.selected()? {
+        let hit = self.origin(site)?;
+        if !held && hit != Hit::Selected {
             return None;
         }
         unsafe {
-            if self.desktop.as_ref().and_then(|v| v.GetWindow().ok()) != Some(site.view()) {
-                self.desktop = desktop_view();
-            }
-            let view = self.desktop.clone()?;
+            let view = if site.explorer() {
+                explorer::resolve(site)?
+            } else {
+                if self.desktop.as_ref().and_then(|v| v.GetWindow().ok()) != Some(site.view()) {
+                    self.desktop = desktop_view();
+                }
+                self.desktop.clone()?
+            };
             if view.GetWindow().ok()? != site.view() {
                 return None;
             }
             let folder: IFolderView2 = view.cast().ok()?;
+            let location = if site.explorer() {
+                Some(explorer::location(&folder)?)
+            } else {
+                None
+            };
             let count = folder.ItemCount(SVGIO_SELECTION).ok()?;
-            let (target, selection) = selection_target(&folder, count).ok()?;
-            if !icon.selected()? || !site.attached() {
+            if !supported(hit, count) {
+                return None;
+            }
+            let (target, selection) = if hit == Hit::Selected {
+                let (target, items) = selection_target(&folder, count).ok()?;
+                (target, Some(items))
+            } else {
+                (
+                    Target::Background(background(&folder, location.as_ref())),
+                    None,
+                )
+            };
+            if self.origin(site) != Some(hit) || !site.attached() {
                 return None;
             }
             Some(Plan {
@@ -364,8 +398,8 @@ impl Resolver {
                 target,
                 view,
                 folder,
-                location: None,
-                selection: Some(selection),
+                location,
+                selection,
             })
         }
     }
@@ -399,7 +433,7 @@ impl Resolver {
                 .map_err(|_| SelectionRead)?;
             if hit == Hit::Background && count > 0 {
                 let i = folder.GetSelectedItem(-1).map_err(|_| SelectionRead)?;
-                if i < 0 || !valid() || !site.current() || modified() {
+                if i < 0 || !valid() || !site.current() || pointer_busy() {
                     return Err(Stale);
                 }
                 folder
@@ -571,9 +605,15 @@ fn background(folder: &IFolderView2, location: Option<&IShellItem>) -> Backgroun
 fn same_items(a: &IShellItemArray, b: &IShellItemArray) -> Option<()> {
     unsafe {
         let n = a.GetCount().ok()?;
-        if n == 0 || n > MAX_SELECTED || n != b.GetCount().ok()? {
+        if n == 0 || n != b.GetCount().ok()? {
             return None;
         }
+        if n > BATCH_THRESHOLD
+            && let Some(equal) = batch::same(a, b, n)
+        {
+            return equal.then_some(());
+        }
+        // Some providers expose canonical Shell items only.
         for i in 0..n {
             let first = a.GetItemAt(i).ok()?;
             let second = b.GetItemAt(i).ok()?;
@@ -602,11 +642,13 @@ impl Plan {
     pub fn still_selected(&self) -> bool {
         self.unchanged().is_some()
     }
-    pub fn still_at_origin(&self) -> bool {
-        matches!(list::detect(self.site.list(), self.site.point),
-            Some(list::Target::Item(icon)) if icon.selected() == Some(true))
-            && self.selection.is_some()
-            && self.still_selected()
+    pub fn still_at_origin(&self, resolver: &Resolver) -> bool {
+        let expected = if self.selection.is_some() {
+            Hit::Selected
+        } else {
+            Hit::Background
+        };
+        resolver.origin(self.site) == Some(expected) && self.still_selected()
     }
     // Called only after an enabled action in the visible menu was committed.
     pub fn execute(self, parent: HWND, sub: Option<Flyout>, action: Action) {
@@ -849,7 +891,11 @@ mod tests {
     fn ambiguous_or_stale_desktop_selections_never_offer_file_actions() {
         assert!(!supported(Hit::Selected, 0));
         assert!(!supported(Hit::Background, 1));
-        assert!(!supported(Hit::Selected, 33));
+        assert!(!supported(Hit::Selected, -1));
+        for count in [1, 2, 31, 32, 33, 653, 4096, 65_536] {
+            assert!(supported(Hit::Selected, count));
+            assert!(!supported(Hit::Background, count));
+        }
         assert!(supported(Hit::Background, 0));
         assert!(supported(Hit::Selected, 2));
     }

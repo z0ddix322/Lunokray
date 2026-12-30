@@ -1,4 +1,4 @@
-# Lunokray 2.10.7 user guide
+# Lunokray 2.10.8 user guide
 
 Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a calendar and optional live wallpaper on Windows 11.
 
@@ -66,8 +66,10 @@ Hover over a running app to see one thumbnail per window. Duplicate titles are n
 - **Recent files** asks Windows for documents associated with the selected app. Some apps maintain separate lists that Windows does not expose.
 - **The speaker, network, clock, layout, power, notifications and Bluetooth** each have context-specific controls. Right-clicking an icon inside the tray opens that app's own menu.
 - Turn on **Desktop and file menus** in **Language and interface** to open Lunokray on the desktop and in File Explorer. Right-click a file, shortcut, folder or blank space in the file list. Right-clicking an item in an existing selection keeps the group selected. **New** and **Paste** on blank space target the current folder. If you switch tabs or change the selection, the original command is cancelled.
-- To cancel a desktop icon drag, press the right button while holding the left one. Release both buttons to see the original icon’s menu near the pointer. The menu closes if the original selection or location can no longer be confirmed.
-- Choose **Windows menu** to reach shell extensions. For the standard menu or a right-button drag, hold **Shift** before pressing the right button. Windows still handles unsupported views, uncertain targets and groups of more than 32 items.
+- Right-click with **Ctrl**, **Shift**, **Alt** or **Win** held. Large selections keep the same menu. The panel verifies all selected items before running an action, even when two selections have the same size.
+- When another mouse button is down, release the buttons to see the menu. For a left-button drag within the same desktop or folder view, right-click to cancel the drag. The menu is available only if the original selection and location can still be verified.
+- Release modifiers before confirming deletion. **Open** is disabled for groups larger than 15 to prevent hundreds of windows from opening at once.
+- Choose **Windows menu** or press **Shift + F10** to reach shell extensions. Windows still handles unsupported views, virtual items and uncertain targets.
 
 ## Set up a workspace
 

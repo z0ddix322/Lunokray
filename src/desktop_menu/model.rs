@@ -197,7 +197,10 @@ impl Target {
                     r(Copy, "Копировать", "\u{e8c8}").enable(s.copy),
                     r(Rename, "Переименовать", "\u{e8ac}").enable(s.count == 1 && s.rename),
                     r(Fly(Flyout::Delete), "Удалить", "\u{e74d}").enable(s.delete),
-                    r(Open, "Открыть", "\u{e8a7}").key("Enter").line(),
+                    r(Open, "Открыть", "\u{e8a7}")
+                        .key("Enter")
+                        .line()
+                        .enable(s.count <= 15),
                 ];
                 if s.count == 1 && !s.folder {
                     v.push(r(OpenWith, "Открыть с помощью", "\u{e8a5}"));
@@ -225,6 +228,35 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_groups_keep_clipboard_and_properties_without_bulk_launch() {
+        let group = Target::Selected(Selection {
+            count: 653,
+            folder: true,
+            rename: true,
+            cut: true,
+            copy: true,
+            delete: true,
+        });
+        for action in [
+            Action::Cut,
+            Action::Copy,
+            Action::Properties,
+            Action::Native,
+        ] {
+            assert!(group.allows(None, action));
+        }
+        for action in [
+            Action::Rename,
+            Action::OpenWith,
+            Action::Open,
+            Action::ConfirmDelete,
+        ] {
+            assert!(!group.allows(None, action));
+        }
+        assert!(group.allows(Some(Flyout::Delete), Action::ConfirmDelete));
+    }
+
     #[test]
     fn background_and_file_operations_cannot_cross() {
         let bg = Target::Background(Background {

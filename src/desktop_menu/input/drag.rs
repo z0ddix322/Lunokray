@@ -1,6 +1,8 @@
 //! A right press during a left drag first belongs to Explorer's drag source.
 //! Observe both releases without splitting either input pair. Only a verified
-//! desktop icon may produce a menu, never the object at the drop point.
+//! source item may produce a menu, never the object at the drop point.
+//! With a stationary pointer we own the right-button pair and wait for
+//! the other buttons to be released, including either thumb button.
 use super::*;
 
 const LEFT: u8 = 1;
@@ -10,7 +12,7 @@ const LIFETIME: Duration = Duration::from_secs(12);
 const SETTLE: Duration = Duration::from_millis(32);
 
 #[derive(Clone, Copy)]
-struct Start {
+pub(super) struct Start {
     origin: Source,
     press: Press,
     crossed: bool,
@@ -20,7 +22,13 @@ impl Start {
         self.crossed |= moved(self.press.site.point, p, self.press.tolerance);
     }
     fn matches(self, other: Site, origin: Source) -> bool {
-        self.crossed && origin == self.origin && !other.explorer() && self.press.site.same(other)
+        self.crossed && origin == self.origin && self.press.site.same(other)
+    }
+    fn stationary(self, other: Site, origin: Source) -> bool {
+        !self.crossed
+            && origin == self.origin
+            && self.press.site.same(other)
+            && !moved(self.press.site.point, other.point, self.press.tolerance)
     }
 }
 
@@ -52,7 +60,65 @@ impl Tracker {
             began: Instant::now(),
             quiet: None,
             cancelled_popup: false,
+            held: !start.crossed,
         }
+    }
+
+    // Never swallow the right button if Explorer needs it to cancel a drag.
+    // Accept a stationary chord only in a verified Shell list which owns its
+    // own capture (if any). A prior left press in another app is not ours.
+    pub(super) fn stationary(
+        &self,
+        event: &MSLLHOOKSTRUCT,
+        window: HWND,
+        shared: &Shared,
+    ) -> Option<Start> {
+        if !pointer_busy()
+            || !shared.alive.load(Acquire)
+            || !shared.ready.load(Acquire)
+            || shared.worker.load(Acquire) == 0
+            || down(VK_ESCAPE)
+            || unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0
+        {
+            return None;
+        }
+        let origin = Source::for_event(event.flags)?;
+        let site = Site::from_window(event.pt, window)?;
+        let start = if down(VK_LBUTTON) {
+            let previous = self.start?;
+            if !previous.stationary(site, origin) {
+                return None;
+            }
+            previous
+        } else {
+            Start {
+                origin,
+                press: Press {
+                    site,
+                    tolerance: (4, 4),
+                },
+                crossed: false,
+            }
+        };
+        let info = thread_info(thread_of(site.list()))?;
+        if info.flags.0
+            & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0 | GUI_SYSTEMMENUMODE.0 | GUI_INMOVESIZE.0)
+            != 0
+            || (!info.hwndCapture.is_invalid()
+                && ![site.list(), site.view()].contains(&info.hwndCapture))
+        {
+            return None;
+        }
+        Some(start)
+    }
+
+    pub(super) fn hold(&mut self, start: Start, point: POINT, serial: u32, left: bool) -> Drag {
+        self.start = None;
+        let drag = self.arm(start, point, serial);
+        if !left {
+            self.release(start.origin, LEFT);
+        }
+        drag
     }
 
     pub(super) fn observe(
@@ -95,11 +161,7 @@ impl Tracker {
             // Keep only an in-memory Shell window and point while the button
             // is held. Do not query COM or inspect a selection in the hook.
             let site = Site::from_window(event.pt, window)?;
-            if site.explorer()
-                || other_modifier()
-                || down(VK_RBUTTON)
-                || unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0
-            {
+            if down(VK_RBUTTON) || unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
                 return None;
             }
             let dpi = unsafe { GetDpiForWindow(site.list()) }.max(96);
@@ -119,7 +181,6 @@ impl Tracker {
         let mut start = previous?;
         start.moved_to(event.pt);
         if !down(VK_LBUTTON)
-            || other_modifier()
             || down(VK_ESCAPE)
             || !start.matches(Site::from_window(event.pt, window)?, origin)
         {
@@ -145,7 +206,6 @@ fn thread_of(hwnd: HWND) -> u32 {
 
 fn owns_popup(site: Site, owner: HWND, tid: u32) -> bool {
     !owner.is_invalid()
-        && !site.explorer()
         && tid != 0
         && [site.list(), site.view(), site.root()].contains(&owner)
         && thread_of(owner) == tid
@@ -182,6 +242,7 @@ pub(in crate::desktop_menu) struct Drag {
     began: Instant,
     quiet: Option<Instant>,
     cancelled_popup: bool,
+    pub(in crate::desktop_menu) held: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -198,7 +259,7 @@ impl Drag {
             && self.began.elapsed() < LIFETIME
     }
     pub(in crate::desktop_menu) fn current(&self, shared: &Shared) -> bool {
-        self.active(shared) && self.site.attached() && !other_modifier() && !down(VK_ESCAPE)
+        self.active(shared) && self.site.attached() && !down(VK_ESCAPE)
     }
     fn settled(&mut self, now: Instant, idle: bool) -> Progress {
         if self.released.load(Acquire) != BOTH || !idle {
@@ -228,7 +289,7 @@ impl Drag {
             let owner = info.hwndMenuOwner;
             // Do not touch the capture window of the drag loop. Only close
             // a new standard popup owned by this exact desktop view.
-            if !owns_popup(self.site, owner, tid) {
+            if self.held || !owns_popup(self.site, owner, tid) {
                 return Progress::Abort;
             }
             if !self.cancelled_popup
@@ -247,7 +308,7 @@ impl Drag {
         if !info.hwndCapture.is_invalid() && shell::pid(info.hwndCapture) != self.site.pid {
             return Progress::Abort;
         }
-        let idle = info.hwndCapture.is_invalid() && !down(VK_LBUTTON) && !down(VK_RBUTTON);
+        let idle = info.hwndCapture.is_invalid() && !pointer_busy() && !down(VK_RBUTTON);
         let state = self.settled(Instant::now(), idle);
         if state == Progress::Ready
             && (!self.site.current()
@@ -293,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn movement_must_start_on_the_same_desktop_not_a_folder_or_different_device() {
+    fn movement_must_start_in_the_same_view_and_on_the_same_device() {
         let mut start = source();
         let other = Site {
             point: DST,
@@ -318,6 +379,42 @@ mod tests {
         assert!(!start.matches(Site { pid: 99, ..other }, Source::Hardware));
         start.moved_to(SRC);
         assert!(start.matches(other, Source::Hardware));
+    }
+
+    #[test]
+    fn held_mouse_buttons_wait_without_claiming_an_ole_drag() {
+        for explorer in [false, true] {
+            let mut start = source();
+            start.press.site.explorer = explorer;
+            let here = start.press.site;
+            assert!(start.stationary(here, Source::Hardware));
+            assert!(!start.stationary(here, Source::Translated));
+            assert!(!start.stationary(Site { point: DST, ..here }, Source::Hardware));
+            assert!(!start.stationary(Site { view: 73, ..here }, Source::Hardware));
+            for left in [false, true] {
+                for reverse in [false, true] {
+                    let mut state = Tracker::default();
+                    let mut drag = state.hold(start, SRC, 0, left);
+                    assert!(drag.held);
+                    let now = Instant::now();
+                    let first = if reverse && left { LEFT } else { RIGHT };
+                    state.release(Source::Translated, first);
+                    assert_eq!(drag.settled(now, true), Progress::Wait);
+                    state.release(Source::Hardware, first);
+                    assert_eq!(drag.settled(now, false), Progress::Wait);
+                    if left {
+                        assert_eq!(drag.settled(now + SETTLE, true), Progress::Wait);
+                        state.release(Source::Hardware, BOTH ^ first);
+                    }
+                    assert!(state.pending.is_none());
+                    assert_eq!(drag.settled(now + SETTLE, true), Progress::Wait);
+                    assert_eq!(drag.settled(now + SETTLE * 2, true), Progress::Ready);
+                }
+            }
+            start.moved_to(DST);
+            assert!(start.matches(Site { point: DST, ..here }, Source::Hardware));
+            assert!(!start.stationary(here, Source::Hardware));
+        }
     }
 
     #[test]

@@ -363,7 +363,7 @@ impl Worker<'_> {
         };
         if state == input::DragProgress::Ready
             && drag.current(self.shared)
-            && plan.still_at_origin()
+            && plan.still_at_origin(&self.resolver)
         {
             let gesture = drag.gesture(self.shared);
             if gesture.claim() {
@@ -385,7 +385,7 @@ impl Worker<'_> {
                     return;
                 }
                 self.close();
-                if let Some(plan) = self.resolver.drag_source(drag.site)
+                if let Some(plan) = self.resolver.drag_source(drag.site, drag.held)
                     && drag.current(self.shared)
                     && unsafe { SetTimer(Some(self.hwnd), DRAG_TIMER, 12, None) } != 0
                 {

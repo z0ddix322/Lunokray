@@ -1,4 +1,4 @@
-# Windows 11 taskbar behavior in Lunokray 2.10.7
+# Windows 11 taskbar behavior in Lunokray 2.10.8
 
 [Project](../README.md) · [User guide](guide.md) · [Build and test](build.md) · [Privacy](privacy.md)
 
@@ -35,7 +35,7 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | Show separate buttons | **Combine windows** offers **Always**, **When full** and **Never**. Separate buttons belonging to the same app move together when you reorder them. |
 | Notice app activity | Windows attention requests can highlight icons. Some mail and chat apps expose unread counts in their titles. Arbitrary overlay icons, thumbnail controls and progress bars from third-party apps are outside this support. |
 | Right-click empty space | Right-click a divider or unused space inside the bar to reach Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles** and **Size and spacing**. Gaps between sections pass through to the desktop. |
-| Right-click a file, folder or empty space | Turn on **Desktop and file menus** in **Language and interface**. File Explorer commands use the folder of the clicked tab. Hold **Shift** before pressing the right button for the Windows menu and right-button drags. Choose **Windows menu** for shell extensions. |
+| Right-click a file, folder or empty space | Turn on **Desktop and file menus** in **Language and interface**. File Explorer commands use the folder of the clicked tab. Right-clicking with a modifier or on a large selection uses the same menu. Release held mouse buttons before choosing an action. Use **Shift + F10** or **Windows menu** for shell extensions. |
 | Cancel a left-button desktop icon drag | Press the right button during the drag. Release both buttons to see the source icon’s menu. This gesture depends on Explorer cancelling the drag and retaining the selection. |
 
 ## System tray, shortcuts and displays

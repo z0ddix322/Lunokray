@@ -715,9 +715,9 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
             ("Network, sound and battery", "网络、声音和电量")
         }
         "Меню рабочего стола" => ("Desktop context menu", "桌面右键菜单"),
-        "Shift + ПКМ открывает меню Windows" => (
-            "Shift + right-click opens the Windows menu",
-            "按住 Shift 并右键单击可打开 Windows 菜单",
+        "Shift + F10 открывает меню Windows" => (
+            "Shift + F10 opens the Windows menu",
+            "按 Shift + F10 打开 Windows 菜单",
         ),
         "Курсоры Лунокрая" => ("Lunokray pointers", "Lunokray 指针"),
         "Наводите указатель на образцы" => {

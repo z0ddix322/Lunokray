@@ -94,7 +94,7 @@ pub(crate) fn draw(bar: &Bar, ui: &mut Ui) {
         "personal:menu",
         "\u{e8a4}",
         "Меню рабочего стола и файлов",
-        "Shift + ПКМ открывает меню Windows",
+        "Shift + F10 открывает меню Windows",
         bar.cfg.desktop_menu,
     );
     ui.rect(0., 278., 384., 161., 19., CARD);

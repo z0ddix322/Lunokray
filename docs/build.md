@@ -1,4 +1,4 @@
-# Build and test Lunokray 2.10.7
+# Build and test Lunokray 2.10.8
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md) · [Privacy](privacy.md)
 
@@ -86,3 +86,7 @@ The `--check-ui` check creates temporary windows on a separate noninteractive Wi
 | Audio devices, media sessions and video | `src/sound.rs`, `src/outputs.rs`, `src/video.rs`, `src/browser.rs` |
 | Calendar, reminders and notifications | `src/planner.rs`, `src/notices.rs`, `src/banner.rs` |
 | Render previews and native window checks | `src/verify.rs`, `src/acceptance.rs` |
+
+### Large selection check
+
+In a fresh test directory, set LUNOKRAY_REVIEW_LARGE_SELECTION=1 for one run of the review build with --check-ui. The private ExplorerBrowser fixture creates 654 sample items, selects 653, checks three repeated hits, then replaces one item. Check private-large-selection.json for ok and changedRejected. This test operates on its own sample directory on the private desktop.

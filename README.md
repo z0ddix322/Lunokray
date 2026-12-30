@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.10.7">What’s new in 2.10.7</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.10.8">What’s new in 2.10.8</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
@@ -73,7 +73,7 @@ To get the blue and purple tiles shown above, open **Look and behavior → Panel
 | Compact islands | Keep the network and speaker together. Battery status appears on laptops and tablets. Quick settings opens the tray, keyboard layout, workspaces and notifications. |
 | [Glass and wallpaper](docs/guide.md#glass-and-live-wallpaper) | Choose an aurora or a snowy cabin, use a local photo or video, or add falling snow to your own background. |
 
-[Watch the 11-second color walkthrough](https://github.com/z0ddix322/Lunokray/releases/download/v2.10.7/Lunokray-colors-en.mp4) to see how to tint the whole bar and give the tray its own color.
+[Watch the 11-second color walkthrough](https://github.com/z0ddix322/Lunokray/releases/download/v2.10.8/Lunokray-colors-en.mp4) to see how to tint the whole bar and give the tray its own color.
 
 ## Work across displays
 
@@ -92,7 +92,7 @@ A full-screen game or video hides the bar on that display, including games runni
   <img src="docs/media/context.gif" width="100%" alt="The desktop context menu opening View and New submenus, followed by a file menu with Cut, Copy and Rename">
 </p>
 
-Enable **Desktop and file menus** under **Language and interface** to use Lunokray for files, shortcuts, folders and blank space on the desktop and in File Explorer. These menus follow the Dock’s color, transparency and Glass settings. Hold **Shift** before right-clicking or starting a right-button drag to use Windows. The original menu remains available for shell extensions and unsupported items.
+Enable **Desktop and file menus** under **Language and interface** to use Lunokray for files, shortcuts, folders and blank space on the desktop and in File Explorer. These menus follow the Dock’s color, transparency and Glass settings. Large selections and clicks with **Ctrl**, **Shift**, **Alt** or **Win** use the same menu. For shell extensions, choose **Windows menu** or press **Shift + F10**.
 
 <img src="docs/media/pointers.png" width="100%" alt="Seventeen original Lunokray pointers, including text, link, busy and resize shapes">
 

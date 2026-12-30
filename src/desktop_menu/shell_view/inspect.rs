@@ -185,10 +185,15 @@ impl Resolver {
     }
 }
 
-// The only selection-changing check runs in our private ExplorerBrowser with
-// a verified disposable three-item directory and an in-process view.
+// The selection checks only run in our own disposable ExplorerBrowser.
 pub(in crate::desktop_menu) fn test_folder_view(view: &IShellView, list: HWND) -> bool {
-    let result = private_selection(view, list);
+    let result = private_selection(view, list).and_then(|_| {
+        if std::env::var("LUNOKRAY_REVIEW_LARGE_SELECTION").as_deref() == Ok("1") {
+            large::run(view, list)
+        } else {
+            Ok(())
+        }
+    });
     let _ = std::fs::write("folder-selection.txt", format!("{result:?}"));
     result.is_ok()
 }
@@ -290,5 +295,286 @@ fn private_selection(view: &IShellView, list: HWND) -> Result<(), &'static str> 
             return Err("background still selected");
         }
         Ok(())
+    }
+}
+
+// The normal three-item fixture has already passed. Grow that same verified
+// private folder in place. Never enumerate interactive Explorer windows here.
+mod large {
+    use super::*;
+    use crate::{desktop_menu::folder_fixture::isolated, shell};
+    use std::{
+        fs::{self, File},
+        os::windows::fs::MetadataExt,
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    const COUNT: i32 = 653;
+    const TOTAL: i32 = COUNT + 1;
+    type Check<T> = Result<T, &'static str>;
+
+    fn plain_directory(path: &Path) -> bool {
+        fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_dir() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0)
+    }
+
+    struct Samples {
+        root: PathBuf,
+        extra_folder: PathBuf,
+        files: Vec<PathBuf>,
+    }
+
+    impl Samples {
+        fn create(root: PathBuf) -> Check<Self> {
+            // With two folders, either selection must contain files and folders.
+            let extra_folder = root.join("extra-folder");
+            fs::create_dir(&extra_folder).map_err(|_| "create folder")?;
+            let mut s = Self {
+                root,
+                extra_folder,
+                files: Vec::new(),
+            };
+            for i in 0..TOTAL - 4 {
+                let file = s.root.join(format!("extra-{i:04}.txt"));
+                File::create_new(&file).map_err(|_| "create file")?;
+                s.files.push(file);
+            }
+            Ok(s)
+        }
+    }
+
+    impl Drop for Samples {
+        fn drop(&mut self) {
+            if plain_directory(&self.root) {
+                for file in &self.files {
+                    let _ = fs::remove_file(file);
+                }
+                let _ = fs::remove_dir(&self.extra_folder);
+            }
+        }
+    }
+
+    fn wait_for_refresh(folder: &IFolderView2) -> Check<()> {
+        // Refresh can finish asynchronously. Pump only this private STA.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut ready = None;
+        while Instant::now() < deadline {
+            unsafe {
+                let mut msg = MSG::default();
+                for _ in 0..64 {
+                    if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        break;
+                    }
+                    if msg.message == WM_QUIT {
+                        PostQuitMessage(msg.wParam.0 as i32);
+                        return Err("thread quitting");
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if folder.ItemCount(SVGIO_ALLVIEW).ok() == Some(TOTAL) {
+                    if ready.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(80)
+                    {
+                        return Ok(());
+                    }
+                } else {
+                    ready = None;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        Err("waiting for 654 items")
+    }
+
+    fn owned(hwnd: HWND, list: HWND) -> bool {
+        let process = std::process::id();
+        isolated()
+            && shell::pid(hwnd) == process
+            && shell::pid(list) == process
+            && unsafe { IsChild(hwnd, list).as_bool() }
+    }
+
+    fn visible_member(hwnd: HWND) -> Check<(HWND, POINT)> {
+        // The view can replace its list during Refresh. Resolve a fresh hit
+        // inside this specific owned window instead of reusing a stale HWND.
+        unsafe {
+            let mut controls = Vec::<HWND>::new();
+            let _ = EnumChildWindows(
+                Some(hwnd),
+                Some(collect_views),
+                LPARAM(&raw mut controls as isize),
+            );
+            for list in controls.into_iter().filter(|&list| owned(hwnd, list)) {
+                let mut rect = RECT::default();
+                GetWindowRect(list, &mut rect).map_err(|_| "list bounds")?;
+                let dpi = GetDpiForWindow(list).max(96) as i32;
+                for y in (6..(rect.bottom - rect.top).min(320)).step_by(6) {
+                    let pt = POINT {
+                        x: rect.left + 50 * dpi / 96,
+                        y: rect.top + y,
+                    };
+                    if let Some(list::Target::Item(icon)) = list::detect(list, pt)
+                        && icon.selected() == Some(true)
+                    {
+                        return Ok((list, pt));
+                    }
+                }
+            }
+        }
+        Err("no visible selected member")
+    }
+
+    fn exercise(view: &IShellView, list: HWND, report: &mut serde_json::Value) -> Check<()> {
+        unsafe {
+            let hwnd = view.GetWindow().map_err(|_| "view HWND")?;
+            if !owned(hwnd, list) {
+                return Err("unowned list");
+            }
+            let folder: IFolderView2 = view.cast().map_err(|_| "folder view")?;
+            let root = std::env::current_dir()
+                .map_err(|_| "test directory")?
+                .join("private-folder");
+            if !plain_directory(&root) || folder.ItemCount(SVGIO_ALLVIEW).ok() != Some(3) {
+                return Err("wrong test directory");
+            }
+            let expected: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(root.as_path()), None)
+                    .map_err(|_| "expected location")?;
+            let verified = || {
+                isolated()
+                    && view.GetWindow().ok() == Some(hwnd)
+                    && shell::pid(hwnd) == std::process::id()
+                    && explorer::location(&folder).is_some_and(|p| same_location(&expected, &p))
+            };
+            if !verified() {
+                return Err("wrong folder");
+            }
+            let _samples = Samples::create(root)?;
+            view.Refresh().map_err(|_| "refresh")?;
+            wait_for_refresh(&folder)?;
+            if !verified() {
+                return Err("folder changed");
+            }
+            report["items"] = json!(TOTAL);
+            let start = Instant::now();
+            folder
+                .SelectItem(0, (SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0) as u32)
+                .map_err(|_| "first item")?;
+            for i in 1..COUNT {
+                folder
+                    .SelectItem(i, SVSI_SELECT.0 as u32)
+                    .map_err(|_| "select group")?;
+            }
+            report["selectUs"] = json!(start.elapsed().as_micros());
+            report["selectedBefore"] = json!(folder.ItemCount(SVGIO_SELECTION).ok());
+            let (list, point) = visible_member(hwnd)?;
+            let valid = || owned(hwnd, list) && verified();
+            let mut first: Option<IShellItemArray> = None;
+            let mut rounds = Vec::new();
+            for _ in 0..3 {
+                let start = Instant::now();
+                let Some(list::Target::Item(icon)) = list::detect(list, point) else {
+                    return Err("lost selected member");
+                };
+                if icon.selected() != Some(true) || icon.select(valid).is_none() {
+                    return Err("reselect member");
+                }
+                let count = folder
+                    .ItemCount(SVGIO_SELECTION)
+                    .map_err(|_| "selected count")?;
+                report["selected"] = json!(count);
+                if count != COUNT {
+                    return Err("selection collapsed");
+                }
+                let read = Instant::now();
+                let result = selection_target(&folder, count);
+                let read_us = read.elapsed().as_micros();
+                let prepare_us = start.elapsed().as_micros();
+                report["lastPrepareUs"] = json!(prepare_us);
+                let (target, snapshot) = result.map_err(|reason| {
+                    report["fallback"] = json!(format!("{reason:?}"));
+                    "read 653 items"
+                })?;
+                if !matches!(target, Target::Selected(s) if s.count == COUNT as u32)
+                    || target.allows(None, Action::Rename)
+                    || snapshot.GetCount().ok() != Some(COUNT as u32)
+                {
+                    return Err("invalid group target");
+                }
+                let baseline = first.get_or_insert(snapshot);
+                let current = folder.GetSelection(false).map_err(|_| "repeat selection")?;
+                let compare = Instant::now();
+                let unchanged = same_items(baseline, &current).is_some();
+                let same_us = compare.elapsed().as_micros();
+                // Sample the optional batch path separately. Null means this
+                // provider required canonical item-to-item comparison.
+                if rounds.is_empty() {
+                    report["batchUnchanged"] = json!(batch::same(baseline, &current, COUNT as u32));
+                }
+                rounds.push(json!({
+                    "readUs":read_us, "prepareUs":prepare_us,
+                    "sameItemsUs":same_us, "unchanged":unchanged
+                }));
+                report["rounds"] = json!(rounds);
+                if !unchanged {
+                    return Err("group changed on repeat");
+                }
+            }
+
+            // Replace the last member, leaving the longest possible common
+            // prefix. Count-only checks and partial comparisons must fail.
+            let baseline = first.ok_or("no snapshot")?;
+            if !valid() {
+                return Err("stale list");
+            }
+            folder
+                .SelectItem(COUNT - 1, SVSI_DESELECT.0 as u32)
+                .map_err(|_| "remove one")?;
+            if folder.ItemCount(SVGIO_SELECTION).ok() != Some(COUNT - 1) {
+                return Err("remove count");
+            }
+            folder
+                .SelectItem(COUNT, SVSI_SELECT.0 as u32)
+                .map_err(|_| "replace one")?;
+            let changed = folder
+                .GetSelection(false)
+                .map_err(|_| "changed selection")?;
+            if changed.GetCount().ok() != Some(COUNT as u32)
+                || baseline.GetCount().ok() != Some(COUNT as u32)
+            {
+                return Err("replacement count");
+            }
+            let compare = Instant::now();
+            let different = same_items(&baseline, &changed).is_none();
+            report["changedUs"] = json!(compare.elapsed().as_micros());
+            report["changedRejected"] = json!(different);
+            report["batchAfterChange"] = json!(batch::same(&baseline, &changed, COUNT as u32));
+            if !different {
+                return Err("accepted changed selection of same size");
+            }
+            let fresh = folder.GetSelection(false).map_err(|_| "fresh selection")?;
+            same_items(&changed, &fresh).ok_or("rejected fresh selection")?;
+            folder
+                .SelectItem(0, (SVSI_DESELECT.0 | SVSI_DESELECTOTHERS.0) as u32)
+                .map_err(|_| "clear selection")?;
+            if folder.ItemCount(SVGIO_SELECTION).ok() != Some(0) {
+                return Err("clear count");
+            }
+            Ok(())
+        }
+    }
+
+    pub(super) fn run(view: &IShellView, list: HWND) -> Check<()> {
+        let mut report = json!({});
+        let result = exercise(view, list, &mut report);
+        report["ok"] = json!(result.is_ok());
+        if let Err(reason) = result {
+            report["error"] = json!(reason);
+        }
+        let file = File::create_new("private-large-selection.json").map_err(|_| "create report")?;
+        serde_json::to_writer(file, &report).map_err(|_| "write report")?;
+        result
     }
 }

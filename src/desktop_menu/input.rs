@@ -1,4 +1,4 @@
-//! Take both edges of an unmodified Shell click or neither.
+//! Own both edges of an eligible Shell click or neither.
 //! Never wait for Explorer, COM, a lock or drawing inside the hook.
 use super::{
     Shared, WAKE,
@@ -193,13 +193,23 @@ fn idle_thread(tid: u32) -> Option<bool> {
 fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
 }
-pub(super) fn modified() -> bool {
-    down(VK_LBUTTON) || other_modifier()
+// A keyboard modifier changes shortcuts, not which menu owns the click.
+// Pointer chords still belong to their drag source until both buttons are up.
+fn pointer_chord(pressed: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    [VK_LBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+        .into_iter()
+        .any(pressed)
 }
-fn other_modifier() -> bool {
-    [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_MBUTTON]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0)
+pub(super) fn pointer_busy() -> bool {
+    pointer_chord(down)
+}
+// Destructive commands have a stricter guard. In particular a held Shift
+// must never turn an ordinary delete confirmation into a permanent delete.
+pub(super) fn modified() -> bool {
+    pointer_busy()
+        || [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0)
 }
 const QUEUED: u8 = 0;
 const PREPARING: u8 = 1;
@@ -387,7 +397,7 @@ impl Listener {
         if !self.shared.ready.load(Acquire) || self.shared.worker.load(Acquire) == 0 {
             return Pair::Native;
         }
-        let eligible = !modified() && unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0;
+        let eligible = !pointer_busy() && unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0;
         let site = Site::from_window(point, window);
         if let Some(site) = site {
             if site.explorer() {
@@ -501,14 +511,40 @@ impl Listener {
             HWND::default()
         };
         let inside = self.over_popup(window);
+        let held = if msg == WM_RBUTTONDOWN && !inside && !self.pair.owned() {
+            self.drag.stationary(event, window, &self.shared)
+        } else {
+            None
+        };
         let (owned, target) = self.route(
             msg,
             event,
             inside,
-            |this| this.begin(point, window),
-            |site| !modified() && Site::at(point).is_some_and(|s| site.same(s)) && site.available(),
+            |this| {
+                if held.is_some() {
+                    Pair::Dismiss
+                } else {
+                    this.begin(point, window)
+                }
+            },
+            |site| {
+                !pointer_busy() && Site::at(point).is_some_and(|s| site.same(s)) && site.available()
+            },
         );
-        if let Some(drag) = self.drag.observe(msg, event, window, owned, &self.shared) {
+        if owned && msg == WM_RBUTTONDOWN {
+            crate::keys::context_chord();
+        }
+        if let Some(start) = held.filter(|_| owned) {
+            self.shared.health.drag_requests.fetch_add(1, Relaxed);
+            let chord = self.drag.hold(
+                start,
+                point,
+                self.shared.serial.load(Acquire),
+                down(VK_LBUTTON),
+            );
+            self.send(Event::Drag(chord));
+        } else if let Some(drag) = self.drag.observe(msg, event, window, owned, &self.shared) {
+            crate::keys::context_chord();
             self.send(Event::Drag(drag));
         }
         if let Some(site) = target {
@@ -749,7 +785,7 @@ pub(super) fn check_desktop_route(resolver: &super::Resolver, view: HWND, list: 
                                 &event,
                                 false,
                                 |_| unreachable!(),
-                                |s| !modified() && s.current() && s.available(),
+                                |s| !pointer_busy() && s.current() && s.available(),
                             );
                             let result = if let (true, (true, Some(released))) = (down.0, up) {
                                 pairs += 1;
@@ -1118,7 +1154,7 @@ mod tests {
         }
         for window in [desktop, l.popup] {
             assert!(matches!(
-                l.choose_pair(window, false, || panic!("modifier bypass")),
+                l.choose_pair(window, false, || panic!("pointer chord bypass")),
                 Pair::Native
             ));
         }
@@ -1164,7 +1200,44 @@ mod tests {
         }
     }
     #[test]
-    fn late_modifier_or_lost_desktop_cancels_the_command_only() {
+    fn keyboard_modifiers_keep_the_same_menu_for_both_edges() {
+        let keys = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_A];
+        let event = MSLLHOOKSTRUCT {
+            pt: POINT_A,
+            ..Default::default()
+        };
+        for mask in 0..(1usize << keys.len()) {
+            let down = |key| {
+                keys.iter()
+                    .enumerate()
+                    .any(|(i, k)| *k == key && mask & (1 << i) != 0)
+            };
+            let mut l = listener();
+            let (owned, target) = l.route(
+                WM_RBUTTONDOWN,
+                &event,
+                false,
+                |s| s.choose_pair(HWND::default(), !pointer_chord(down), || Some(test_press())),
+                |_| unreachable!(),
+            );
+            assert!(owned && target.is_none());
+            let (owned, target) = l.route(
+                WM_RBUTTONUP,
+                &event,
+                false,
+                |_| unreachable!(),
+                |_| !pointer_chord(down),
+            );
+            assert!(owned && target.is_some() && !l.pair.owned());
+            assert!(!input(&mut l, WM_LBUTTONDOWN, &event).0);
+            assert!(!input(&mut l, WM_LBUTTONUP, &event).0);
+        }
+        for button in [VK_LBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2] {
+            assert!(pointer_chord(|key| key == button));
+        }
+    }
+    #[test]
+    fn late_pointer_chord_or_lost_desktop_cancels_the_command_only() {
         let mut l = listener();
         let e = MSLLHOOKSTRUCT {
             pt: POINT_A,

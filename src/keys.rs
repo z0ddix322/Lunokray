@@ -17,6 +17,14 @@ use windows::Win32::{
 
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static PENDING: AtomicU32 = AtomicU32::new(0);
+static MENU_CHORD: AtomicBool = AtomicBool::new(false);
+
+// Keep the normal balanced Win release, but do not launch over a Shell menu.
+pub(crate) fn context_chord() {
+    if matches!(PENDING.load(Acquire), 91 | 92) {
+        MENU_CHORD.store(true, Release);
+    }
+}
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 static CLAIMED: AtomicU32 = AtomicU32::new(0);
 const TAG: usize = 0x4f524232;
@@ -246,6 +254,7 @@ unsafe extern "system" fn filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let windows_key = matches!(e.vkCode, 91 | 92);
                 if windows_key && down && !held(e.vkCode as i32) {
                     CLAIMED.store(0, Relaxed);
+                    MENU_CHORD.store(false, Release);
                 }
                 let modified = windows_key && win_modifiers(e.vkCode, held);
                 if gesture(&PENDING, e.vkCode, down, modified) {
@@ -257,6 +266,9 @@ unsafe extern "system" fn filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             size_of::<INPUT>() as i32,
                         ) == 3
                     {
+                        if MENU_CHORD.swap(false, AcqRel) {
+                            return LRESULT(1);
+                        }
                         let drag = usize::from(mouse_pressed());
                         let _ = PostMessageW(Some(h), shell::OPEN_WIN, WPARAM(drag), LPARAM(0));
                         return LRESULT(1);
