@@ -4,6 +4,8 @@ mod lrc;
 mod lrclib;
 mod lyrics;
 mod meter;
+mod mini;
+pub(crate) use mini::video_target;
 
 use crate::localvideo;
 use crate::ui::{Cmd, Event, GREY, Image, Kind, Ui, WHITE};
@@ -2016,6 +2018,7 @@ pub struct Sound {
     updates: Receiver<Update>,
     state: Levels,
     meter: meter::Display,
+    mini: mini::Reveal,
     lyrics: lyrics::Panel,
     volume_drag: VolumeDrag,
     revision: u64,
@@ -2144,6 +2147,7 @@ impl Sound {
             updates,
             state: Levels::default(),
             meter: meter::Display::default(),
+            mini: mini::Reveal::default(),
             lyrics: lyrics::Panel::default(),
             volume_drag: VolumeDrag::default(),
             revision: 0,
@@ -2215,11 +2219,29 @@ impl Sound {
         self.title_width = title_width(self.track.caption());
         self.lyrics.demo(lyrics);
     }
+    #[cfg(feature = "review")]
+    pub(crate) fn wave_fixture(&mut self) {
+        self.preview_music(false);
+        self.track.title = crate::i18n::pick("Прилив", "High Tide", "潮汐").to_owned();
+        self.track.artist = crate::i18n::pick("Лунокрай", "Lunokray", "Lunokray").to_owned();
+        self.title_width = title_width(self.track.caption());
+    }
     pub fn preview_art(&self) -> Image {
         self.hills.large.clone()
     }
     pub fn browser_media(&self) -> &[BrowserMedia] {
         &self.browsers
+    }
+    #[cfg(feature = "review")]
+    pub(crate) fn matches_private_player(&self, v: &localvideo::Local) -> bool {
+        let t = &self.track;
+        t.local_handle == v.handle
+            && t.title == v.title
+            && t.playing == v.playing
+            && t.in_mini == v.pip
+            && t.previous == v.can_previous
+            && t.next == v.can_next
+            && t.can_seek == v.can_seek
     }
     pub fn showing_local(&self) -> bool {
         self.track.local_handle != 0
@@ -2321,11 +2343,20 @@ impl Sound {
     pub fn playing(&self) -> bool {
         self.track.playing
     }
+    pub(crate) fn pill_playing(&self, player: Option<&crate::players::Player>) -> bool {
+        // A tab can be audible before Windows publishes its transport session.
+        // Once it exists, the transport's pause takes precedence over an old scan.
+        self.track.playing || !self.track.active && player.is_some_and(|p| p.playing())
+    }
+    pub(crate) fn output_peak(&mut self, now: Instant) -> f32 {
+        self.meter.heights(&self.audio, &self.state, true, now);
+        self.meter.current_peak()
+    }
     pub fn sample_meter(&mut self, now: Instant, enabled: bool) {
         self.meter.heights(
             &self.audio,
             &self.state,
-            enabled && self.track.playing && !self.track.preview,
+            enabled && !self.track.preview,
             now,
         );
     }
@@ -2384,12 +2415,17 @@ impl Sound {
     pub fn pill(
         &mut self,
         ui: &mut Ui,
-        player: Option<&crate::players::Player>,
+        pip: Option<&crate::pip::Choice>,
         apps: &crate::apps::Apps,
+        spectrum: Option<[f32; 4]>,
     ) {
-        let browser = player.is_some();
-        ui.hit("m:pill", 0., 0., 254., 44., "");
         let t = &self.track;
+        let pip = pip.filter(|_| t.local_handle == 0);
+        let player = pip.and_then(|choice| choice.quick());
+        let video = pip.filter(|choice| choice.pill_video().is_some());
+        let browser = video.is_some();
+        let local = t.local_handle != 0;
+        ui.hit("m:pill", 0., 0., 254., 44., "");
         if t.local_handle != 0 {
             ui.gradient(
                 8.5,
@@ -2410,9 +2446,7 @@ impl Sound {
             let icon = player.and_then(|p| apps.window_icon(p.window.hwnd, p.window.owner));
             media_tile(ui, art, icon, &self.hills.small);
         }
-        let hover = ui.hover.starts_with("m:")
-            || ui.pressed.starts_with("m:")
-            || browser && (ui.hover.starts_with("v:go:") || ui.pressed.starts_with("v:go:"));
+        let hover = mini::over(&ui.hover) || mini::over(&ui.pressed);
         let shift = if browser { 35. } else { 0. };
         let transport_width = if browser { 25. } else { 33. };
         let title = t.caption();
@@ -2433,38 +2467,8 @@ impl Sound {
             if t.local_handle != 0 {
                 glyph(
                     ui,
-                    &t.local_id("mini"),
-                    148.,
-                    6.,
-                    33.,
-                    32.,
-                    "\u{e8a7}",
-                    15.,
-                    t.mini_tip(),
-                    true,
-                    if t.in_mini { ui.accent } else { WHITE },
-                );
-                glyph(
-                    ui,
-                    &t.local_id("toggle"),
-                    181.,
-                    6.,
-                    33.,
-                    32.,
-                    if t.playing { "\u{e769}" } else { "\u{e768}" },
-                    16.,
-                    if t.playing {
-                        "Пауза"
-                    } else {
-                        "Продолжить"
-                    },
-                    true,
-                    WHITE,
-                );
-                glyph(
-                    ui,
                     &t.local_id("repeat"),
-                    214.,
+                    146.,
                     6.,
                     33.,
                     32.,
@@ -2477,6 +2481,23 @@ impl Sound {
                     },
                     true,
                     if t.repeat != 0 { ui.accent } else { WHITE },
+                );
+                glyph(
+                    ui,
+                    &t.local_id("toggle"),
+                    179.,
+                    6.,
+                    33.,
+                    32.,
+                    if t.playing { "\u{e769}" } else { "\u{e768}" },
+                    16.,
+                    if t.playing {
+                        "Пауза"
+                    } else {
+                        "Продолжить"
+                    },
+                    true,
+                    WHITE,
                 );
             } else if t.active {
                 glyph(
@@ -2572,24 +2593,30 @@ impl Sound {
                     400,
                 );
             }
-            if browser {
-                return;
-            }
-            let heights = self.meter.values(t.playing, t.preview);
-            let ink = if t.playing && t.cover.is_none() && t.local_handle == 0 {
+        }
+        if !hover || browser || local {
+            let playing = self.pill_playing(player);
+            let heights = spectrum
+                .filter(|_| playing)
+                .map(meter::Display::scaled)
+                .unwrap_or_else(|| self.meter.values(playing, t.preview));
+            let ink = if playing && spectrum.is_none() && t.cover.is_none() && t.local_handle == 0 {
                 0xffff9055
             } else {
                 ui.accent
             };
-            for (i, height) in heights.into_iter().enumerate() {
-                ui.rect(
-                    222.35 + i as f32 * 5.2,
-                    22. - height / 2.,
-                    2.7,
-                    height,
-                    1.35,
-                    ink,
-                );
+            let progress = if browser || local {
+                self.mini.opacity(hover, ui.motion)
+            } else {
+                0.
+            };
+            mini::equalizer(ui, heights, ink, progress);
+            if local {
+                mini::button(ui, progress, |ui| {
+                    crate::pip::mini_toggle(ui, &t.local_id("mini"), t.in_mini, t.mini_tip())
+                });
+            } else if let Some(choice) = video {
+                mini::button(ui, progress, |ui| choice.pill(ui));
             }
         }
     }
@@ -3485,6 +3512,7 @@ mod transport_tests {
                 muted: false,
             },
             meter: meter::Display::default(),
+            mini: mini::Reveal::default(),
             lyrics: lyrics::Panel::default(),
             volume_drag: VolumeDrag::default(),
             revision: 0,
@@ -3517,6 +3545,105 @@ mod transport_tests {
             x: 158.,
             y: 0.,
         }
+    }
+
+    #[test]
+    fn mini_video_keeps_its_target_but_only_draws_the_button_on_hover() {
+        use crate::ui::Draw;
+        let (mut sound, _, _, _) = isolated();
+        let mut pip = crate::pip::Choice::default();
+        pip.preview_demo(&mut sound);
+        let id = pip.pill_video().unwrap().label();
+        let apps = crate::apps::Apps::offline();
+        for hover in ["", "m:pill", "m:next", id.as_str(), ""] {
+            let mut ui = Ui::new(254., 44., WHITE);
+            ui.hover = hover.into();
+            sound.pill(&mut ui, Some(&pip), &apps, Some([0.3, 0.6, 0.8, 0.1]));
+            assert!(ui.hits.iter().any(|hit| hit.id == id));
+            let bars = ui
+                .ops
+                .iter()
+                .filter(|op| matches!(op, Draw::Box(r, _, _) if r.x > 220. && r.w == 2.7))
+                .count();
+            assert_eq!(bars, if hover.is_empty() { 4 } else { 0 });
+            let icon = ui.ops.iter().any(|op| matches!(op, Draw::Line(..)));
+            assert_eq!(icon, !hover.is_empty());
+        }
+    }
+
+    #[test]
+    fn local_video_uses_the_same_reversible_pip_slot_and_never_targets_a_browser() {
+        use crate::ui::{Draw, Rect};
+        let (mut sound, _, _, _) = isolated();
+        let mut pip = crate::pip::Choice::default();
+        pip.preview_demo(&mut sound);
+        let apps = crate::apps::Apps::offline();
+        sound.track.local_handle = 321;
+        let id = sound.track.local_id("mini");
+        for mini in [false, true] {
+            sound.track.in_mini = mini;
+            for hover in ["", "m:pill", id.as_str(), ""] {
+                let mut ui = Ui::new(254., 44., WHITE);
+                ui.hover = hover.into();
+                sound.pill(&mut ui, Some(&pip), &apps, Some([0.3, 0.6, 0.8, 0.1]));
+                let hit = ui.hits.iter().find(|h| h.id == id).unwrap();
+                assert_eq!(hit.rect, Rect::new(212., 3., 40., 38.));
+                assert!(!ui.hits.iter().any(|h| h.id.starts_with("v:go:")));
+                assert_eq!(
+                    ui.ops.iter().any(|op| matches!(op, Draw::Line(..))),
+                    !hover.is_empty()
+                );
+                assert_eq!(
+                    ui.ops
+                        .iter()
+                        .filter(|op| matches!(op, Draw::Box(r, _, _) if r.x > 220. && r.w == 2.7))
+                        .count(),
+                    if hover.is_empty() { 4 } else { 0 }
+                );
+                if !hover.is_empty() {
+                    for action in ["toggle", "repeat"] {
+                        let t = ui
+                            .hits
+                            .iter()
+                            .find(|h| h.id == sound.track.local_id(action))
+                            .unwrap();
+                        assert!(t.rect.x + t.rect.w <= hit.rect.x);
+                    }
+                }
+            }
+        }
+        sound.track.local_handle = 654;
+        assert!(sound.event(&input(&id, Kind::Click)).is_empty());
+    }
+    #[test]
+    fn mini_meter_handles_a_tab_before_transport_and_respects_pause() {
+        let (mut sound, audio, _, _) = isolated();
+        let mut tab = crate::players::BrowserWindow {
+            hwnd: 0,
+            owner: 0,
+            name: "Browser",
+            title: "Video".into(),
+        }
+        .manual();
+        tab.media = Some(
+            BrowserMeta {
+                playing: true,
+                video: Some(true),
+                ..Default::default()
+            }
+            .into_public(None),
+        );
+        sound.track.active = false;
+        let now = Instant::now();
+        let playing = sound.pill_playing(Some(&tab));
+        assert!(playing && !sound.pill_playing(None));
+        sound.sample_meter(now, playing);
+        assert!(matches!(audio.try_recv(), Ok(AudioRequest::Peak(_))));
+        // The last browser scan can still say "playing" just after pausing.
+        sound.track.active = true;
+        assert!(!sound.pill_playing(Some(&tab)));
+        sound.track.playing = true;
+        assert!(sound.pill_playing(Some(&tab)));
     }
 
     #[test]

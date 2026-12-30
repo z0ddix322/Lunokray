@@ -21,8 +21,12 @@ use windows::{
 };
 
 static CLEARANCE: AtomicU32 = AtomicU32::new(55);
-pub(crate) fn set_clearance(dip: f32) {
-    CLEARANCE.store(dip.ceil().clamp(20., 100.) as u32, Ordering::Relaxed);
+pub(crate) fn set_clearance(dip: f32, (top, bottom): (bool, bool)) {
+    let edge = dip.ceil().clamp(20., 100.) as u32;
+    CLEARANCE.store(
+        (if top { edge << 16 } else { 0 }) | if bottom { edge } else { 0 },
+        Ordering::Relaxed,
+    );
 }
 const WIDTH: f32 = 320.;
 const SIDE: f32 = 242.;
@@ -332,12 +336,13 @@ impl Bounds {
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
             let dpi = (x as f32 / 96.).clamp(0.75, 5.);
             let mut work = info.rcWork;
-            // Keep the bottom row clear of Lunokray even when Explorer
-            // reports an unreserved work area.
-            let inset = CLEARANCE.load(Ordering::Relaxed) as f32;
-            work.bottom = work
-                .bottom
-                .min(info.rcMonitor.bottom - (inset * dpi).ceil() as i32);
+            // Respect both rows, including in overlay mode. The monitor may
+            // also contain other toolbars, so never grow its working area.
+            let edges = CLEARANCE.load(Ordering::Relaxed);
+            let above = ((edges >> 16) as f32 * dpi).ceil() as i32;
+            let below = ((edges & 65535) as f32 * dpi).ceil() as i32;
+            work.top = work.top.max(info.rcMonitor.top + above);
+            work.bottom = work.bottom.min(info.rcMonitor.bottom - below);
             // Menu size follows the user's setting independently of DPI.
             // Shrink the complete pair only if needed on a small display.
             let fit_x = (work.right - work.left) as f32 / (WIDTH + SIDE + GAP + 2. * SHADOW);
@@ -512,6 +517,7 @@ pub(crate) fn record_samples(folder: &std::path::Path) -> std::io::Result<()> {
         ("copy", Copy),
         ("rename", Rename),
         ("open", Open),
+        ("shelf", AddToShelf),
         ("properties", Properties),
     ] {
         write(name, true, None, Some(action), 1.)?;
@@ -526,6 +532,30 @@ mod appearance_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shelf_row_can_be_clicked_for_a_single_file_or_large_group() {
+        for count in [1, 653] {
+            let panel = Panel::new(
+                Target::Selected(Selection {
+                    count,
+                    ..Default::default()
+                }),
+                None,
+            );
+            let row = panel
+                .buttons
+                .iter()
+                .find(|b| b.row.action == Action::AddToShelf)
+                .unwrap();
+            let r = row.rect;
+            assert!(r.y + r.h <= panel.bounds.h);
+            assert_eq!(
+                panel.hit((r.x + r.w / 2., r.y + r.h / 2.)),
+                Some(Action::AddToShelf)
+            );
+        }
+    }
+
     #[test]
     fn disabled_folder_actions_have_no_hit_target() {
         let panel = Panel::new(

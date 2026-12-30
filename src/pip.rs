@@ -1,5 +1,7 @@
 //! The browser list follows media sessions. Visible windows without a session
 //! are retained only for the explicit manual source chooser.
+mod compact;
+
 use crate::{
     browser,
     layout::Place,
@@ -19,6 +21,7 @@ struct Request {
     audible: Option<(u32, isize)>,
     media: Vec<BrowserMedia>,
     open: bool,
+    pill_hover: bool,
     with_video: bool,
     #[cfg(feature = "review")]
     token: Option<String>,
@@ -28,6 +31,7 @@ struct Snapshot {
     windows: Vec<BrowserWindow>,
     list: Vec<Player>,
     video: Option<(u64, RECT, Instant)>,
+    confirmed: Option<compact::Source>,
 }
 #[derive(Default)]
 struct Recent(Vec<(u32, String, Image, Instant)>);
@@ -72,6 +76,7 @@ impl Worker {
                 let mut recent = Recent::default();
                 let mut known_mini: Option<(u64, BrowserWindow, Instant)> = None;
                 let mut prepared = Vec::<(u32, isize)>::new();
+                let mut probe = compact::Probe::default();
                 while let Ok(mut job) = rx.recv() {
                     if let Ok(newer) = rx.try_recv() {
                         job = newer;
@@ -213,6 +218,11 @@ impl Worker {
                         known_mini = None;
                     }
                     recent.fill(&mut list, Instant::now());
+                    let confirmed = if init {
+                        probe.inspect(&job, &list, video.as_ref().map(|v| v.0))
+                    } else {
+                        None
+                    };
                     if !job.open {
                         windows.clear();
                     }
@@ -222,6 +232,7 @@ impl Worker {
                             windows,
                             list,
                             video,
+                            confirmed,
                         })
                         .is_err()
                     {
@@ -248,6 +259,8 @@ pub struct Choice {
     next: Option<Instant>,
     generation: u64,
     video: Option<(u64, RECT, Instant)>,
+    confirmed: Option<compact::Source>,
+    pill_hover: bool,
     live: Option<mirror::Preview>,
     areas: Vec<mirror::Area>,
     snapshot_at: Option<Instant>,
@@ -259,13 +272,26 @@ pub struct Choice {
     #[cfg(feature = "review")]
     pub test_token: Option<String>,
 }
-fn card_key(p: &Player) -> (u64, bool, bool, bool, bool, usize, u64, Option<isize>) {
+fn card_key(
+    p: &Player,
+) -> (
+    u64,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<bool>,
+    usize,
+    u64,
+    Option<isize>,
+) {
     (
         p.key,
         p.playing(),
         p.current(),
         p.matched,
         p.ambiguous,
+        p.media.as_ref().and_then(|m| m.video),
         p.media
             .as_ref()
             .and_then(|m| m.art.as_ref())
@@ -326,6 +352,10 @@ impl Choice {
         self.live.take();
         self.generation = self.generation.wrapping_add(1);
         self.video = None;
+        // Switching between player, picker and strip changes the UI generation,
+        // not the media. Keep only the identity proof, never the old rectangle.
+        // Old worker messages are still rejected by poll's generation check.
+        self.pill_hover = false;
         self.manual.clear();
         self.window_mode = false;
         self.index = 0;
@@ -394,7 +424,7 @@ impl Choice {
                 .find(|a| a.matches(p.window.hwnd, p.window.owner))
         })
     }
-    fn showing(&self, p: &Player) -> bool {
+    pub fn showing(&self, p: &Player) -> bool {
         p.mini.is_some() || self.area(p).is_some()
     }
     pub fn floating(&self) -> Option<&Player> {
@@ -460,6 +490,7 @@ impl Choice {
         {
             self.media_count = 0;
             self.worker.take();
+            self.confirmed = None;
             if !self.list.is_empty() {
                 self.list.clear();
                 changed = true;
@@ -494,6 +525,7 @@ impl Choice {
                         .map(card_key)
                         .eq(s.list.iter().map(card_key))
                     || self.video.map(|v| (v.0, v.1)) != s.video.map(|v| (v.0, v.1))
+                    || self.confirmed != s.confirmed
                     || !self
                         .manual
                         .iter()
@@ -514,6 +546,7 @@ impl Choice {
                 }
                 self.index = index.unwrap_or(0);
                 self.video = s.video;
+                self.confirmed = s.confirmed;
             } else if self
                 .snapshot_at
                 .is_some_and(|at| now.saturating_duration_since(at) > Duration::from_secs(8))
@@ -522,6 +555,7 @@ impl Choice {
                 self.list.clear();
                 self.manual.clear();
                 self.video = None;
+                self.confirmed = None;
                 self.snapshot_at = None;
                 changed = true;
             }
@@ -546,13 +580,14 @@ impl Choice {
                 generation: self.generation,
                 front: previous.0 as isize,
                 audible,
-                preferred: if page == "music" {
-                    self.quick().map(|p| p.key)
-                } else {
+                preferred: if page == "pip" {
                     self.pinned
+                } else {
+                    self.quick().map(|p| p.key)
                 },
                 media: candidates,
                 open,
+                pill_hover: self.pill_hover && !local && !open,
                 with_video: open && !self.window_mode,
                 #[cfg(feature = "review")]
                 token: self.test_token.clone(),
@@ -820,28 +855,30 @@ fn preview(ui: &mut Ui, p: &Player, r: Rect, manual: bool, showing: bool) {
         );
     }
 }
+pub(crate) fn mini_toggle(ui: &mut Ui, id: &str, active: bool, tip: &str) {
+    let hovered = ui.hover == id || ui.pressed == id || active;
+    ui.rect(212., 4., 38., 36., 17., 0xff0c0c10);
+    ui.rect(
+        214.,
+        6.,
+        34.,
+        32.,
+        15.,
+        if hovered { ui.accent } else { 0xff2b2639 },
+    );
+    pip_icon(ui, 222.5, 16., if hovered { INK } else { ui.accent });
+    ui.hit(id, 212., 3., 40., 38., tip);
+}
+
 impl Choice {
     pub fn pill(&self, ui: &mut Ui) {
-        let Some(p) = self.quick() else { return };
-        let id = p.label();
-        let hovered = ui.hover == id || ui.pressed == id || self.showing(p);
-        ui.rect(212., 4., 38., 36., 17., 0xff0c0c10);
-        ui.rect(
-            214.,
-            6.,
-            34.,
-            32.,
-            15.,
-            if hovered { ui.accent } else { 0xff2b2639 },
-        );
-        pip_icon(ui, 222.5, 16., if hovered { INK } else { ui.accent });
-        ui.hit(
-            &id,
-            212.,
-            3.,
-            40.,
-            38.,
-            if self.showing(p) {
+        let Some(p) = self.pill_video() else { return };
+        let active = self.showing(p);
+        mini_toggle(
+            ui,
+            &p.label(),
+            active,
+            if active {
                 "Вернуть во вкладку"
             } else {
                 "Картинка в картинке"
@@ -1171,7 +1208,7 @@ pub(crate) fn check_manual_toggle(w: BrowserWindow, expected: mirror::Area) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn row(pid: u32, producer: &str, art: bool) -> Player {
+    pub(super) fn row(pid: u32, producer: &str, art: bool) -> Player {
         let w = BrowserWindow {
             hwnd: 10,
             owner: pid,

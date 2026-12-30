@@ -14,7 +14,7 @@ mod popup;
 mod scene;
 mod shell_view;
 
-use crate::panel_color::MenuStyle;
+use crate::{panel_color::MenuStyle, shelf::Shelf};
 use health::Fallback;
 use input::{Event, Gesture};
 #[cfg(feature = "review")]
@@ -117,13 +117,13 @@ impl DesktopMenu {
         !self.0.alive.load(Acquire)
     }
 
-    pub(crate) fn start(parent: HWND, style: MenuStyle) -> Option<Self> {
-        Self::spawn(parent, false, style)
+    pub(crate) fn start(parent: HWND, style: MenuStyle, shelf: Shelf) -> Option<Self> {
+        Self::spawn(parent, false, style, shelf)
     }
     pub(crate) fn set_style(&self, style: MenuStyle) {
         *self.0.style.lock().unwrap_or_else(|e| e.into_inner()) = style;
     }
-    fn spawn(parent: HWND, passive: bool, style: MenuStyle) -> Option<Self> {
+    fn spawn(parent: HWND, passive: bool, style: MenuStyle, shelf: Shelf) -> Option<Self> {
         if parent.is_invalid() || crate::shell::pid(parent) != std::process::id() {
             return None;
         }
@@ -140,7 +140,7 @@ impl DesktopMenu {
             .spawn(move || {
                 unsafe {
                     if OleInitialize(None).is_ok() {
-                        run(HWND(host as _), &work);
+                        run(HWND(host as _), &work, shelf);
                         OleUninitialize();
                     }
                 }
@@ -159,7 +159,8 @@ pub(crate) fn probe() -> bool {
     let Some(parent) = Host::new() else {
         return false;
     };
-    let Some(handle) = DesktopMenu::spawn(parent.0, true, MenuStyle::default()) else {
+    let Some(handle) = DesktopMenu::spawn(parent.0, true, MenuStyle::default(), Default::default())
+    else {
         return false;
     };
     let state = handle.0.clone();
@@ -303,6 +304,7 @@ impl Drop for Host {
 
 struct Session {
     gesture: Gesture,
+    point: POINT,
     plan: Plan,
     popup: Popup,
 }
@@ -310,6 +312,7 @@ struct Worker<'a> {
     hwnd: HWND,
     parent: HWND,
     resolver: Resolver,
+    shelf: Shelf,
     shared: &'a Arc<Shared>,
     drag: Option<(input::Drag, Plan)>,
     session: Option<Session>,
@@ -457,6 +460,7 @@ impl Worker<'_> {
         self.shared.health.shown.fetch_add(1, AcqRel);
         self.session = Some(Session {
             gesture,
+            point,
             plan,
             popup,
         });
@@ -521,11 +525,12 @@ impl Worker<'_> {
                 let decision = s.popup.handle(msg, s.plan.site.root());
                 if let Some(Decision::Invoke(sub, action)) = decision {
                     let gesture = s.gesture.clone();
+                    let point = s.point;
                     if let Some(plan) = self.close()
                         && gesture.active()
                         && crate::shell::pid(self.parent) == std::process::id()
                     {
-                        plan.execute(self.parent, sub, action);
+                        plan.execute(self.parent, sub, action, &self.shelf, &gesture, point);
                     }
                 } else if decision == Some(Decision::Close) {
                     self.dismiss();
@@ -543,7 +548,7 @@ impl Worker<'_> {
         }
     }
 }
-fn run(parent: HWND, shared: &Arc<Shared>) {
+fn run(parent: HWND, shared: &Arc<Shared>, shelf: Shelf) {
     if !shared.passive {
         crate::pointers::follow_panel(parent);
     }
@@ -569,6 +574,7 @@ fn run(parent: HWND, shared: &Arc<Shared>) {
         hwnd: host.0,
         parent,
         resolver,
+        shelf,
         shared,
         drag: None,
         session: None,

@@ -20,6 +20,7 @@ pub struct Options {
     pub tasks: bool,
     pub task_view: bool,
     pub widgets: bool,
+    pub shelf: bool,
     pub desktop: bool,
     pub badges: bool,
     pub flash: bool,
@@ -39,6 +40,7 @@ impl Default for Options {
             tasks: true,
             task_view: true,
             widgets: false,
+            shelf: true,
             desktop: true,
             badges: true,
             flash: true,
@@ -52,15 +54,18 @@ impl Default for Options {
     }
 }
 impl Options {
+    pub(crate) fn shelf_x(&self) -> Option<f32> {
+        self.shelf.then(|| self.offset() - 46.)
+    }
     pub(crate) fn offset(&self) -> f32 {
         52. + 36.
-            * [self.search, self.tasks, self.widgets]
+            * [self.search, self.tasks, self.widgets, self.shelf]
                 .into_iter()
                 .filter(|v| *v)
                 .count() as f32
     }
 }
-fn row(ui: &mut Ui, y: f32, id: &str, label: &str, on: bool) {
+pub(crate) fn row(ui: &mut Ui, y: f32, id: &str, label: &str, on: bool) {
     ui.button(id, 3., y, 378., 33., 10., label);
     ui.text(14., y, 307., 33., label, 13.3, WHITE, 400);
     ui.rect(
@@ -80,7 +85,7 @@ fn row(ui: &mut Ui, y: f32, id: &str, label: &str, on: bool) {
         if on { INK } else { 0xffccccd4 },
     );
 }
-fn link(ui: &mut Ui, y: f32, id: &str, label: &str, value: &str) {
+pub(crate) fn link(ui: &mut Ui, y: f32, id: &str, label: &str, value: &str) {
     ui.button(id, 3., y, 378., 33., 10., label);
     ui.text(14., y, 192., 33., label, 13.3, WHITE, 500);
     ui.center(196., y, 148., 33., value, 12.5, ui.accent, 600);
@@ -353,7 +358,25 @@ mod tests {
                 );
             }
         }
-        assert_eq!(o.offset(), 124.);
+        assert_eq!(o.offset(), 160.);
+        assert_eq!(o.shelf_x(), Some(114.));
+        let without_shelf = Options {
+            shelf: false,
+            ..o.clone()
+        };
+        assert_eq!(without_shelf.offset(), 124.);
+        assert_eq!(without_shelf.shelf_x(), None);
+        for mask in 0u8..8 {
+            let item = Options {
+                search: mask & 1 != 0,
+                tasks: mask & 2 != 0,
+                widgets: mask & 4 != 0,
+                ..o.clone()
+            };
+            let x = 42. + 36. * mask.count_ones() as f32;
+            assert_eq!(item.shelf_x(), Some(x));
+            assert_eq!(item.offset(), x + 46.);
+        }
         assert!(o.desktop && o.flash && o.badges && o.all_screens);
     }
 }

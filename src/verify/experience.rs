@@ -37,13 +37,22 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
         bar.reposition(0, true);
         bar.repaint();
         settle(bar)?;
-        let mut expected = vec!["s:controls", "s:speaker"];
-        if mobile {
-            expected.push("s:power");
-        }
-        let mut ok = bar.layers[CONTROL].as_ref().is_some_and(|l| {
-            l.ui.hits.iter().map(|h| h.id.as_str()).eq(expected)
-                && (l.ui.width - crate::islands::width(&bar.devices.state)).abs() < 0.1
+        let mut ok = [
+            (CONTROL, "s:controls"),
+            (SOUND, "s:speaker"),
+            (LANG, "s:lang"),
+            (POWER, "s:power"),
+        ]
+        .into_iter()
+        .all(|(i, id)| {
+            if i == POWER && !mobile {
+                return bar.shown[i].alpha < 0.01 && bar.layers[i].is_none();
+            }
+            bar.layers[i].as_ref().is_some_and(|l| {
+                l.ui.hits.len() == 1
+                    && l.ui.hits[0].id == id
+                    && (l.ui.width - bar.widths()[i]).abs() < 0.1
+            })
         });
         save(bar, dir, name)?;
         ok &= click(bar, "s:speaker")?
@@ -152,7 +161,7 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
         settle(bar)?;
         files &= click(bar, "a:files")?;
         let count = |bar: &Bar, prefix: &str| {
-            bar.layers[APPS].as_ref().map_or(0, |l| {
+            bar.active_layer().map_or(0, |l| {
                 l.ui.hits
                     .iter()
                     .filter(|h| h.id.starts_with(prefix))
@@ -243,7 +252,7 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
     }
     bar.switch("gallery");
     settle(bar)?;
-    let ok = click(bar, "gallery:all")? && (0..4).all(|s| bar.theme_choice(s, "").design == 6);
+    let ok = click(bar, "gallery:all")? && (0..N).all(|s| bar.theme_choice(s, "").design == 6);
     verify(log, "gallery-everywhere", ok);
     bar.cfg = saved;
     bar.close(false);

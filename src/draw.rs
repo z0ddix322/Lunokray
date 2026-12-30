@@ -7,6 +7,9 @@ impl Bar {
         ui.accent = theme.color(self.cfg.accent);
         match slot {
             APPS => {
+                if frame.is_some() {
+                    self.paint_shelf_drag(&mut ui);
+                }
                 self.apps.badges = self.cfg.taskbar.badges;
                 self.apps.flash = self.cfg.taskbar.flash;
                 views::apps(
@@ -16,25 +19,31 @@ impl Bar {
                     &self.cfg.taskbar,
                     self.cfg.sizes.icon,
                 );
+                self.shelf_badge(&mut ui);
             }
             MUSIC => {
-                self.sound.pill(&mut ui, self.pip.quick(), &self.apps);
-                self.pip.pill(&mut ui);
+                if frame.is_some()
+                    && let Some(focus) = &self.dock_focus
+                    && crate::sound::video_target(&focus.id)
+                {
+                    ui.hover.clone_from(&focus.id);
+                }
+                self.sound
+                    .pill(&mut ui, Some(&self.pip), &self.apps, self.wave.meter());
             }
-            CONTROL if self.cfg.islands => crate::islands::strip(
+            CONTROL | SOUND | LANG | POWER | TRAY | TODAY | ALERTS => crate::islands::chip(
                 &mut ui,
+                slot,
+                &self.lang,
                 &self.sound,
                 &self.status,
                 &self.devices.state,
                 self.safe,
-                self.notices.unread(),
-            ),
-            CONTROL => views::system(
-                &mut ui,
-                &self.lang,
-                &self.sound,
-                &self.status,
-                self.notices.unread(),
+                if slot == CONTROL && !self.cfg.islands {
+                    0
+                } else {
+                    self.notices.unread()
+                },
             ),
             DATE => views::date(&mut ui, &self.cfg, &self.planner.timer_label()),
             _ => {}
@@ -47,8 +56,8 @@ impl Bar {
             ui.rect(r.x + 1., r.y + 2., r.w - 2., r.h - 4., 9., 0x35ffffff);
             ui.rect(r.x + 5., r.y + r.h - 4., r.w - 10., 2.5, 1.25, ui.accent);
         }
-        if let Some(paint) = self.cfg.panel_colors.sections[slot] {
-            paint.foreground(&mut ui, slot);
+        if let Some(paint) = self.cfg.panel_colors.sections[family(slot)] {
+            paint.foreground(&mut ui, family(slot));
         } else {
             theme.decorate(&mut ui, 0., self.cfg.glass, None);
         }
@@ -81,7 +90,7 @@ impl Bar {
             if theme == style.theme {
                 style.dock_content(&mut ui);
             }
-        } else if let Some(paint) = self.cfg.panel_colors.sections[slot] {
+        } else if let Some(paint) = self.cfg.panel_colors.sections[family(slot)] {
             theme.tinted(&mut ui, paint);
             return ui;
         }
@@ -111,8 +120,18 @@ impl Bar {
             "links" | "quick_power" => self.draw_quick(&mut ui, page),
             "themes" => self.themes.draw(&mut ui, &self.cfg, self.theme_wallpaper()),
             "notices" | "notices_access" => self.notices.draw(&mut ui, &self.cfg, page),
-            "look" => views::appearance(&mut ui, &self.cfg, self.auto, &self.wall),
+            "look" => views::appearance(
+                &mut ui,
+                &self.cfg,
+                self.auto,
+                &self.wall,
+                self.devices.state.portable,
+            ),
             "taskbar" => crate::taskbar::settings(&mut ui, &self.cfg.taskbar),
+            "dock" => self.dock_settings(&mut ui),
+            "clips" => self.draw_clips(&mut ui),
+            "arrange" => self.draw_arrangement(&mut ui),
+            "wave" => self.wave_settings(&mut ui),
             "system_tools" => crate::system_tools::draw(&mut ui),
             "style" => crate::style::desktop(&mut ui, &self.cfg, &self.wall),
             "wallfiles" => crate::style::library(&mut ui, &self.cfg, &self.wall),
@@ -128,7 +147,7 @@ impl Bar {
             "hotkeys" => views::hotkeys(
                 &mut ui,
                 self.keys.as_ref().is_some_and(|k| k.active()),
-                self.keys.as_ref().map(|k| k.labels).unwrap_or(["—"; 10]),
+                self.keys.as_ref().map(|k| k.labels).unwrap_or(["—"; 11]),
             ),
             _ => {}
         }
@@ -140,14 +159,34 @@ impl Bar {
             return Ok(());
         }
         let widths = self.widths();
+        let partial = self.changed & STRIP != STRIP && self.can_reuse;
         for (i, width) in widths.iter().enumerate() {
             if self.changed & (1 << i) == 0 {
                 continue;
             }
             let expanded = self.expanded() == Some(i);
+            if !expanded && *width == 0. {
+                self.layers[i] = None;
+                self.changed &= !(1 << i);
+                continue;
+            }
             let id = if expanded { self.page } else { "" };
             let (w, h) = if expanded { body(id) } else { (*width, HEIGHT) };
             let ui = self.scene(i, w, h, id, now);
+            // Status samples can change independent fields. Preserve the
+            // original, device-scaled texture of every unchanged button.
+            if partial
+                && i >= FAMILIES
+                && self.motion.to[i] == self.shown[i]
+                && let Some(layer) = self.layers[i].as_mut()
+                && layer.ui.width == w
+                && layer.ui.height == h
+                && layer.ui.ops == ui.ops
+            {
+                layer.ui = ui;
+                self.changed &= !(1 << i);
+                continue;
+            }
             let pad = if expanded { MARGIN } else { 0. };
             let place = (i == APPS || !expanded || id == "tray" || self.cfg.sizes.menus != 100)
                 .then_some(self.motion.to[i]);
@@ -156,28 +195,43 @@ impl Bar {
                     .texture_for(ui, pad, &mut self.editor, place)?,
             );
         }
-        if matches!(self.page, "sizes" | "colors")
-            && (self.changed & 16 != 0 || self.menu.is_none())
+        if (self.centered() || matches!(self.page, "sizes" | "colors"))
+            && (self.changed & OVERLAY != 0 || self.menu.is_none())
         {
             let (w, h) = body(self.page);
-            let ui = self.scene(CONTROL, w, h, self.page, now);
-            let place = crate::sizing::place(self.screen.logical(), self.screen.dpi);
+            let slot = if self.centered_apps() { APPS } else { CONTROL };
+            let ui = self.scene(slot, w, h, self.page, now);
+            let place = if self.centered() {
+                self.float_place()
+            } else {
+                crate::sizing::place(
+                    self.screen.logical(),
+                    self.screen.dpi,
+                    self.cfg.arrangement.edges(
+                        self.cfg.music,
+                        self.cfg.islands,
+                        self.devices.state.portable,
+                    ),
+                )
+            };
             let layer = self
                 .renderer
                 .texture_for(ui, MARGIN, &mut self.editor, Some(place))?;
             self.menu = Some((layer, place));
         }
-        if self.page == "appmenu" && (self.changed & 16 != 0 || self.menu.is_none()) {
+        if self.page == "appmenu" && (self.changed & OVERLAY != 0 || self.menu.is_none()) {
             let (w, h) = self.apps.menu_size();
             let (w, h) = (w.max(8.), h.max(8.));
-            let ui = self.scene(4, w, h, "appmenu", now);
+            let ui = self.scene(APPS, w, h, "appmenu", now);
             let (sw, sh) = self.screen.logical();
-            let inset = self.strip_inset() + 8.;
+            let area = self.banner_area();
+            let at_top = self.menu_anchor.1 < sh * 0.5;
+            let inset = sh - (area.y + area.h) + 8.;
             let scale = self
                 .cfg
                 .sizes
                 .menu_scale()
-                .min((sh - inset - 16.).max(1.) / (h + 20.))
+                .min((area.h - 18.).max(1.) / (h + 20.))
                 .min((sw - 30.) / (w + 20.));
             let (w, h) = ((w + 20.) * scale, (h + 20.) * scale);
             let x = (self.menu_anchor.0 - w / 2.)
@@ -185,7 +239,7 @@ impl Bar {
                 .round();
             let place = Place {
                 x,
-                bottom: sh - inset,
+                bottom: if at_top { area.y + 8. + h } else { sh - inset },
                 w,
                 h,
                 r: self.context_style().radius * scale,
@@ -197,6 +251,9 @@ impl Bar {
                 .texture_for(ui, 10., &mut self.editor, Some(place))?;
             self.menu = Some((layer, place));
         }
+        // Editor focus and synchronous input may rebuild a texture before
+        // render(). Its pixels still need to reach the next submitted frame.
+        self.unpresented |= self.changed & STRIP;
         self.changed = 0;
         Ok(())
     }
@@ -204,13 +261,7 @@ impl Bar {
         if p.alpha < 0.005 {
             return Ok(());
         }
-        let over = !self.hover.is_empty()
-            && self.layers[i]
-                .as_ref()
-                .is_some_and(|l| l.ui.hits.iter().any(|h| h.id == self.hover))
-            && self.expanded() != Some(i);
-        self.renderer
-            .bar_backdrop(p, over, self.cfg.islands, self.cfg.panel_colors.sections[i]);
+
         if let Some(old) = &self.old[i]
             && progress < 1.
         {
@@ -253,6 +304,11 @@ impl Bar {
         } else if let Some(layer) = &self.layers[i] {
             self.renderer.composite(&layer.bmp, p, 1.)?;
         }
+        if i == MUSIC {
+            self.player_wave(&self.renderer, p, true)?;
+        } else if i == CONTROL && matches!(self.page, "dock" | "wave") {
+            self.wave_preview(p, progress)?;
+        }
         Ok(())
     }
     pub fn render(&mut self, now: Instant) -> Result<()> {
@@ -265,6 +321,7 @@ impl Bar {
             self.first_frame = None;
             self.shown = self.motion.to;
             self.motion = Motion::new(self.shown, now);
+            self.center = Default::default();
             self.old.fill(None);
             if self.visibility.blank
                 && self.visibility.presented == self.visibility.offset(self.screen)
@@ -280,11 +337,12 @@ impl Bar {
         {
             self.row_presented = false;
             self.can_reuse = false;
+            self.overlays = None;
             self.repaint();
         }
-        let mask = self.changed & 15;
         self.render_layers(now)?;
-        // New content is rasterised once; only the four cached surfaces move after that.
+        let mask = self.unpresented | self.wave.mask;
+        // New content is rasterised once; only the cached surfaces move after that.
         // Start the transition clock after rasterisation so the first frame cannot be skipped.
         let now = if self.first_frame.take().is_some() {
             let origin = Instant::now().max(now);
@@ -323,14 +381,39 @@ impl Bar {
                 + (self.pointer.0 - pressed.start.0)
                 + (pressed.origin[i].w - row[i].w) * 0.5)
                 .clamp(0., (width - row[i].w).max(0.));
-            row[i].bottom -= 5. * amount;
+            let dy = self.pointer.1 - pressed.start.1;
+            let sh = self.screen.logical().1;
+            // Keep the target legible while the join ring fills, even with a
+            // translucent dragged button. Lift inward on either edge.
+            let lift = if let Some(join) = pressed.join {
+                let t = if self.cfg.motion {
+                    (join.progress(now) * 2.7).min(1.)
+                } else {
+                    1.
+                };
+                let inward = if self.cfg.arrangement.top[join.target] {
+                    1.
+                } else {
+                    -1.
+                };
+                inward * (5. + (row[i].h * 0.68 - 5.).max(0.) * (1. - (1. - t).powi(3)))
+            } else if pressed.top[i] {
+                5.
+            } else {
+                -5.
+            };
+            row[i].bottom = (pressed.origin[i].bottom + dy + lift * amount)
+                .clamp(row[i].h.max(1.), sh.max(row[i].h));
             drag = Some(i);
         }
         // Once the shape is stationary, animated media and hover effects can update
         // just their own capsule in the retained DIB. Any geometry change repaints all.
         let clear_row =
             self.visible && self.peek.is_none() && self.toast.is_none() && drag.is_none();
-        let row_only = clear_row && self.menu.is_none();
+        // The last frame closing a floating popup already *is* an idle row.
+        // Its old texture is released by paint_center later in this pass.
+        let center = self.center_pose(p);
+        let row_only = clear_row && self.menu.is_none() && center.is_none();
         let reusable = row_only && p >= 1.;
         let slide = self.visibility.offset(self.screen);
         // Keep the frame DWM already displays at t=0. Painting a frozen, rounded
@@ -339,7 +422,7 @@ impl Bar {
         // The first frame of an opening overlay is still the previous row.
         // Reset on material/monitor changes and never retain a visible overlay.
         if p == 0.
-            && self.row_presented
+            && (self.row_presented || self.center.last.is_some())
             && clear_row
             && row == self.shown
             && slide == self.visibility.presented
@@ -351,15 +434,54 @@ impl Bar {
                 .frame(Instant::now(), p, row, self.hwnd, &self.screen);
             return Ok(());
         }
-        let dirty = if reusable
+        let notice = self.toast.as_mut().map(|n| {
+            if let Some(banner) = &n.banner {
+                n.place = banner.sample(now, n.until);
+                banner.extent(n.place)
+            } else {
+                n.place
+            }
+        });
+        // The host spans both edges of a monitor. Keep an idle row intact
+        // while a notification pulses or a floating launcher moves. Include
+        // both sides of the motion, also when the last overlay disappears.
+        let overlays = [center.map(|v| v.0), notice];
+        let stable = self.visible
+            && drag.is_none()
+            && self.peek.is_none()
+            && (self.menu.is_none() || self.centered())
+            && (p >= 1. || self.old.iter().all(Option::is_none))
+            && slide == 0.;
+        let has_overlay = overlays.iter().any(Option::is_some);
+        let dirty = if stable
+            && (has_overlay || self.overlays.is_some())
+            && (self.overlays.is_some() || self.can_reuse)
+            && self.visibility.presented == 0.
+            && row == self.shown
+            && mask != STRIP
+        {
+            let prev = self.overlays.unwrap_or_default();
+            self.renderer.region(
+                prev.into_iter().chain(overlays).flatten().chain(
+                    row.iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|(i, _)| mask & (1 << i) != 0)
+                        .map(|(_, place)| place),
+                ),
+            )
+        } else if reusable
             && self.can_reuse
             && self.page.is_empty()
             && row == self.shown
             && (slide != 0. || self.visibility.presented != 0.)
         {
-            self.renderer
-                .region(row.into_iter().map(|p| self.visibility.sweep(p, slide)))
-        } else if reusable && self.can_reuse && row == self.shown && mask != 0 && mask != 15 {
+            self.renderer.region(
+                row.into_iter()
+                    .enumerate()
+                    .map(|(i, p)| self.visibility.sweep(p, slide, self.cfg.arrangement.top[i])),
+            )
+        } else if reusable && self.can_reuse && row == self.shown && mask != 0 && mask != STRIP {
             self.renderer.region(
                 row.iter()
                     .copied()
@@ -387,13 +509,41 @@ impl Bar {
             );
         }
         if self.visible {
-            for (i, place) in row.iter().enumerate() {
+            let painted: Row = std::array::from_fn(|i| {
+                self.visibility
+                    .translated(row[i], self.screen, self.cfg.arrangement.top[i])
+            });
+            let over = (!self.hover.is_empty())
+                .then(|| {
+                    self.layers.iter().enumerate().find_map(|(i, layer)| {
+                        (self.expanded() != Some(i)
+                            && layer
+                                .as_ref()
+                                .is_some_and(|l| l.ui.hits.iter().any(|h| h.id == self.hover)))
+                        .then_some(i)
+                    })
+                })
+                .flatten();
+            self.cfg.paint_strip(&self.renderer, painted, drag, over);
+            for (i, &place) in painted.iter().enumerate() {
                 if Some(i) != drag {
-                    self.paint_one(i, self.visibility.translated(*place, self.screen), p)?;
+                    self.paint_one(i, place, p)?;
                 }
             }
             if let Some(i) = drag {
-                self.paint_one(i, self.visibility.translated(row[i], self.screen), p)?;
+                self.renderer.bar_backdrop(
+                    painted[i],
+                    false,
+                    self.cfg.islands,
+                    self.cfg.panel_colors.sections[family(i)],
+                );
+                self.paint_one(i, painted[i], p)?;
+                if let Some(join) = self.press.as_ref().and_then(|pr| pr.join) {
+                    let t = join.progress(now);
+                    lifting |= t < 1.;
+                    self.renderer
+                        .join_hint(painted[join.target], self.cfg.color(), t);
+                }
             }
             if let Some(peek) = &self.peek
                 && let Some(l) = &peek.layer
@@ -405,7 +555,10 @@ impl Bar {
                 );
                 self.renderer.composite(&l.bmp, peek.place, 1.)?;
             }
-            if let Some((layer, place)) = &self.menu {
+            self.paint_center(center, p)?;
+            if !self.centered()
+                && let Some((layer, place)) = &self.menu
+            {
                 let mut pos = *place;
                 pos.alpha = if matches!(self.page, "sizes" | "colors")
                     && (self.press.is_some()
@@ -431,7 +584,7 @@ impl Bar {
             && let Some(n) = &mut self.toast
         {
             if let Some(banner) = &n.banner {
-                n.place = banner.sample(now, n.until)
+                banner.paint_glow(&self.renderer, n.place, now)?;
             }
             self.renderer.popup_backdrop(
                 n.place,
@@ -452,6 +605,8 @@ impl Bar {
         }
         self.row_presented = row_only;
         self.can_reuse = reusable;
+        self.overlays = (stable && has_overlay).then_some(overlays);
+        self.unpresented = 0;
         self.visibility.presented = slide;
         self.visibility.blank = !self.visible && self.pause_until.is_none() && !self.review;
         if dirty.is_some() {
@@ -486,7 +641,7 @@ impl Bar {
         Ok(())
     }
     pub fn active_layer(&self) -> Option<&Layer> {
-        if self.page == "colors" {
+        if self.floating_page() {
             return self.menu.as_ref().map(|(layer, _)| layer);
         }
         self.expanded().and_then(|i| self.layers[i].as_ref())

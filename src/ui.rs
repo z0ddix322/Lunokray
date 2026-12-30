@@ -88,6 +88,13 @@ pub struct FieldInk {
     pub placeholder: u32,
     pub caret: u32,
 }
+/// Logical sizes of the two sharp renderings and the upward shift at full size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconZoom {
+    pub rest: f32,
+    pub peak: f32,
+    pub lift: f32,
+}
 #[derive(Clone, PartialEq)]
 pub enum Draw {
     Box(Rect, f32, u32),
@@ -97,7 +104,7 @@ pub enum Draw {
     Line(f32, f32, f32, f32, f32, u32),
     Art(Rect, f32, Image, bool),
     Underlay(Rect, Image, f32),
-    AppIcon(Rect, Image, Option<(f32, f32)>),
+    AppIcon(Rect, Image, Option<IconZoom>),
     Gradient(Rect, f32, u32, u32),
     Field(Rect, String, String, String, bool, Option<FieldInk>),
 }
@@ -259,7 +266,7 @@ impl Ui {
         self.ops
             .push(Draw::AppIcon(Rect::new(x, y, side, side), i.clone(), None));
     }
-    pub fn zoom_icon(&mut self, r: Rect, image: &Image, endpoints: (f32, f32)) {
+    pub fn zoom_icon(&mut self, r: Rect, image: &Image, endpoints: IconZoom) {
         self.ops
             .push(Draw::AppIcon(r, image.clone(), Some(endpoints)));
     }

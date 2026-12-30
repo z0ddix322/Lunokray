@@ -111,6 +111,60 @@ impl Bar {
         let next = current.map_or(if delta > 0 { 0 } else { n - 1 }, |i| rolled(i, delta, n));
         self.focus_button(slot, hits[next].id.clone());
     }
+    // Arrow keys traverse a continuous strip, even when its controls live
+    // on distinct layers. Win+T keeps its application-only order.
+    fn focus_run(&mut self, slot: usize, id: &str, step: i32, edge: Option<bool>) {
+        let cfg = &self.cfg;
+        let rail: Vec<_> = cfg
+            .rail(cfg.arrangement.top[slot], self.devices.state.portable)
+            .filter(|&i| self.shown[i].alpha > 0.5)
+            .collect();
+        let Some(at) = rail.iter().position(|&i| i == slot) else {
+            self.end_dock_focus(true);
+            return;
+        };
+        let (mut first, mut last) = (at, at);
+        while first > 0 && cfg.arrangement.groups.linked(slot, rail[first - 1]) {
+            first -= 1
+        }
+        while last + 1 < rail.len() && cfg.arrangement.groups.linked(slot, rail[last + 1]) {
+            last += 1
+        }
+        let buttons: Vec<_> = rail[first..=last]
+            .iter()
+            .flat_map(|&k| {
+                self.button_hits(k, false)
+                    .into_iter()
+                    .map(move |hit| (k, hit.id.as_str()))
+            })
+            .collect();
+        if buttons.is_empty() {
+            return;
+        }
+        let cur = buttons
+            .iter()
+            .position(|&(k, key)| k == slot && id == key)
+            .unwrap_or_default();
+        let index = match edge {
+            Some(true) => buttons.len() - 1,
+            Some(false) => 0,
+            None => rolled(cur, step, buttons.len()),
+        };
+        let (slot, id) = buttons[index];
+        self.focus_button(slot, id.to_string());
+    }
+    fn shift_button(&mut self, slot: usize, step: i32) {
+        let top = self.cfg.arrangement.top[slot];
+        let rail: Vec<_> = self.cfg.rail(top, self.devices.state.portable).collect();
+        let Some(at) = rail.iter().position(|&i| i == slot) else {
+            return;
+        };
+        let Some(&next) = rail.get(at.wrapping_add_signed(step as isize)) else {
+            return;
+        };
+        self.cfg.position_by(slot, next, step > 0);
+        self.settings_changed();
+    }
     pub(crate) fn dock_letter(&mut self, letter: char) {
         let Some(focus) = &self.dock_focus else {
             return;
@@ -295,13 +349,8 @@ impl Bar {
             return true;
         }
         match key {
-            Nav::Step(step) => self.focus_step(slot, step, false),
-            Nav::Edge(last) => {
-                let hits = self.button_hits(slot, false);
-                if let Some(hit) = if last { hits.last() } else { hits.first() } {
-                    self.focus_button(slot, hit.id.clone());
-                }
-            }
+            Nav::Step(step) => self.focus_run(slot, &id, step, None),
+            Nav::Edge(last) => self.focus_run(slot, &id, 0, Some(last)),
             Nav::Area(step) => {
                 let seq = self.cfg.sequence();
                 let start = seq.iter().position(|&s| s == slot).unwrap_or_default();
@@ -321,7 +370,7 @@ impl Bar {
                     self.toast("Не удалось сохранить порядок значков");
                 }
             }
-            Nav::Move(_) => return false,
+            Nav::Move(step) => self.shift_button(slot, step),
             Nav::Preview if id.starts_with("a:t:") => self.keyboard_preview(&id, true),
             Nav::Preview => self.run_button(slot, id, SlotAction::Open),
             Nav::Cancel => self.end_dock_focus(true),

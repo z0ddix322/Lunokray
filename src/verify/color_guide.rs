@@ -31,7 +31,7 @@ fn record_color_guide() {
     bar.cfg.sizes.panel = 120;
     bar.cfg.sizes.icon = 28;
     bar.cfg.bottom = 8.;
-    bar.cfg.order = IDS.map(str::to_string);
+    bar.cfg.order = default_order();
     bar.lang = crate::i18n::pick("RU", "EN", "中").into();
     bar.sound.preview_music(false);
     bar.sync_sizes();

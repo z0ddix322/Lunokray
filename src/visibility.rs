@@ -28,6 +28,8 @@ pub struct Visibility {
     linger: Option<Instant>,
     probe: Option<Instant>,
     pub fullscreen: bool,
+    has_top: bool,
+    no_bottom: bool,
     pub presented: f32,
     /// Set only after the actual surface has been cleared. A paused panel
     /// may still display a notification even though its offset is maximal.
@@ -48,15 +50,17 @@ impl Visibility {
     fn distance(&self) -> f32 {
         HEIGHT + 14. + self.extra
     }
-    pub fn translated(&self, mut p: Place, s: Screen) -> Place {
-        p.bottom += self.offset(s);
+    pub fn translated(&self, mut p: Place, s: Screen, top: bool) -> Place {
+        p.bottom += if top { -self.offset(s) } else { self.offset(s) };
         p
     }
     /// Clear the bounds of both the old and new positions in the DIB.
-    pub fn sweep(&self, mut p: Place, offset: f32) -> Place {
+    pub fn sweep(&self, mut p: Place, offset: f32, top: bool) -> Place {
         let travel = offset.max(self.presented);
         p.h += travel;
-        p.bottom += travel;
+        if !top {
+            p.bottom += travel;
+        }
         p
     }
     pub fn open(&mut self, now: Instant, animate: bool) {
@@ -112,7 +116,8 @@ impl Visibility {
         } else {
             self.distance() + 8.
         };
-        p.y >= s.top + s.height - (threshold * s.dpi).ceil() as i32
+        let edge = (threshold * s.dpi).ceil() as i32;
+        (self.has_top && p.y < s.top + edge) || (!self.no_bottom && p.y >= s.top + s.height - edge)
     }
     fn automatic(
         &mut self,
@@ -129,6 +134,11 @@ impl Visibility {
         self.set(now, now < until, motion);
     }
     pub fn update(&mut self, now: Instant, screen: Screen, cfg: &Config, state: Activity) {
+        let edges = cfg
+            .arrangement
+            .edges(cfg.music, cfg.islands, state.portable);
+        self.has_top = edges.0;
+        self.no_bottom = !edges.1;
         let depth = cfg.strip_height(screen.reserved) + cfg.bottom + 2.;
         self.extra = (depth - (HEIGHT + 14.)).max(0.);
         self.sample(now);
@@ -170,6 +180,7 @@ impl Visibility {
 }
 #[derive(Default, Copy, Clone)]
 pub struct Activity {
+    pub portable: bool,
     pub safe: bool,
     pub paused: bool,
     pub menu: bool,
@@ -187,6 +198,7 @@ mod tests {
             height: 2160,
             dpi: 3.,
             reserved: 48.,
+            reserved_top: 0.,
         }
     }
     #[test]

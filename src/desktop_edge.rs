@@ -40,11 +40,12 @@ struct Bounds {
     width: i32,
     height: i32,
     gap: i32,
+    upper: bool,
     dpi: f32,
 }
 
 impl Bounds {
-    fn new(screen: Screen, bottom: f32, height: f32) -> Option<Self> {
+    fn new(screen: Screen, bottom: f32, height: f32, upper: bool) -> Option<Self> {
         let dpi = screen.dpi;
         if !(0.75..=5.).contains(&dpi) || !bottom.is_finite() || !height.is_finite() {
             return None;
@@ -60,7 +61,12 @@ impl Bounds {
         }
         Some(Self {
             left: screen.left.checked_add(screen.width)?.checked_sub(width)?,
-            top: screen.top.checked_add(screen.height)?.checked_sub(height)?,
+            top: if upper {
+                screen.top
+            } else {
+                screen.top.checked_add(screen.height)?.checked_sub(height)?
+            },
+            upper,
             width,
             height,
             gap: (bottom * dpi).round() as i32,
@@ -78,7 +84,7 @@ impl Bounds {
         let line = Place {
             x: ((width - stroke) * 0.5).round(),
             w: stroke,
-            bottom: height - self.gap as f32 - inset,
+            bottom: height - if self.upper { 0. } else { self.gap as f32 } - inset,
             h: height - self.gap as f32 - 2. * inset,
             r: stroke * 0.5,
             alpha: 1.,
@@ -318,6 +324,7 @@ impl Edges {
         &mut self,
         hosts: impl IntoIterator<Item = (HWND, Screen, bool, f32)>,
         bottom: f32,
+        upper: bool,
     ) {
         for edge in &mut self.0 {
             edge.keep = false;
@@ -330,7 +337,7 @@ impl Edges {
             {
                 continue;
             }
-            let Some(bounds) = Bounds::new(screen, bottom, height) else {
+            let Some(bounds) = Bounds::new(screen, bottom, height, upper) else {
                 continue;
             };
             if let Some(edge) = self

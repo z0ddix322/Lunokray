@@ -147,7 +147,7 @@ impl Control {
             Self::Icon => pick("Размер значков", "Icon size", "图标大小"),
             Self::Spacing => pick("Между значками", "Icon spacing", "图标间距"),
             Self::Gap => pick("Между блоками", "Section spacing", "分区间距"),
-            Self::Bottom => pick("От нижнего края", "Bottom margin", "底部边距"),
+            Self::Bottom => pick("От края экрана", "Edge margin", "屏幕边距"),
             Self::Menus => pick("Масштаб меню", "Menu scale", "菜单缩放"),
         }
     }
@@ -202,19 +202,24 @@ impl Control {
     }
 }
 
-pub(crate) fn place((w, h): (f32, f32), dpi: f32) -> Place {
+pub(crate) fn place((w, h): (f32, f32), dpi: f32, (upper, lower): (bool, bool)) -> Place {
     let width = BODY.0 + MARGIN * 2.;
     let height = BODY.1 + MARGIN * 2.;
-    // Every allowed size fits below this point. It deliberately stays fixed
-    // even when a narrow monitor forces the Dock to shrink to fit.
+    // Reserve fixed margins on occupied edges. Neither a layout change nor
+    // pointer travel on a slider should move the editor under the user's hand.
     let clearance = 1.5 * HEIGHT + MAX_BOTTOM as f32 + 11.;
-    let bottom = (h - clearance).max(1.);
-    let z = ((bottom - 9.).max(1.) / height)
+    let y = if upper { clearance } else { 9. };
+    let limit = (h - if lower { clearance } else { 9. }).max(1.);
+    let z = ((limit - y).max(1.) / height)
         .min((w - 18.).max(1.) / width)
         .min(1.);
     Place {
         x: (w - width * z) / 2.,
-        bottom,
+        bottom: if upper && !lower {
+            y + height * z
+        } else {
+            limit
+        },
         w: width * z,
         h: height * z,
         r: 24. * z,
@@ -230,8 +235,16 @@ impl Bar {
     pub(crate) fn sync_sizes(&mut self) {
         let sizes = self.cfg.sizes;
         self.apps.set_dock_sizes(sizes.icon, sizes.spacing);
+        self.apps.set_dock_lens(self.cfg.dock.lens);
         if !self.safe {
-            crate::desktop_menu::set_clearance(self.cfg.clearance());
+            crate::desktop_menu::set_clearance(
+                self.cfg.clearance(),
+                self.cfg.arrangement.edges(
+                    self.cfg.music,
+                    self.cfg.islands,
+                    self.devices.state.portable,
+                ),
+            );
             crate::desktop_menu::set_spring(self.cfg.spring_enabled());
             self.sync_context_style();
         }

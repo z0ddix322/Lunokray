@@ -53,6 +53,7 @@ pub fn apps(
             },
         ),
         (opts.widgets, "s:widgets", "\u{e80f}", "Виджеты  ·  Win + W"),
+        (opts.shelf, "s:shelf", "\u{e8b7}", "Полка файлов"),
     ] {
         if !enabled {
             continue;
@@ -103,35 +104,6 @@ pub(crate) fn volume_label(s: &Sound) -> String {
             s.volume(),
             tr("Колесо меняет громкость")
         )
-    }
-}
-pub fn system(ui: &mut Ui, lang: &str, s: &Sound, info: &Status, unread: usize) {
-    let label = volume_label(s);
-    let mut x = 9.;
-    for (width, id, g, size, hint) in [
-        (27., "s:tray", "\u{e70e}", 13., "Значки в трее"),
-        (30., "s:controls", net(info), 16., "Быстрые настройки"),
-        (30., "s:speaker", speaker(s), 17., label.as_str()),
-        (30., "s:lang", lang, 12.4, "Сменить раскладку"),
-        (30., "s:hub", "\u{e787}", 16., "Сегодня и быстрый доступ"),
-        (30., "s:notices", "\u{ea8f}", 16., "Уведомления"),
-    ] {
-        ui.button(id, x, 5., width, 34., 10., hint);
-        if id == "s:lang" {
-            ui.center(x, 0., width, 44., g, size, WHITE, 600)
-        } else {
-            ui.icon(x, 0., width, 44., g, size, WHITE)
-        }
-        if id == "s:notices" && unread > 0 {
-            ui.rect(x + 16., 6., 14., 14., 7., ui.accent);
-            let count = if unread > 9 {
-                "9+".to_string()
-            } else {
-                unread.to_string()
-            };
-            ui.center(x + 16., 6., 14., 14., &count, 9., INK, 700);
-        }
-        x += width;
     }
 }
 fn day_width() -> f32 {
@@ -555,26 +527,37 @@ pub fn hub(ui: &mut Ui, organizer: &Planner, status: &Status) {
             ("s:controls", "\u{e9e9}", "Управление", "Быстрые настройки"),
         ],
     );
-    ui.button(
-        "s:native",
-        0.,
-        372.,
-        ui.width,
-        38.,
-        14.,
-        "Показать штатную панель",
-    );
-    ui.icon(39., 372., 27., 38., "\u{e737}", 15., WHITE);
-    ui.center(
-        66.,
-        372.,
-        287.,
-        38.,
-        "Показать панель Windows на 16 секунд",
-        13.1,
-        WHITE,
-        400,
-    );
+    for (x, w, id, g, label, tip) in [
+        (
+            0.,
+            181.,
+            "s:clips",
+            "\u{e77f}",
+            pick("Буфер обмена", "Clipboard", "剪贴板"),
+            pick(
+                "История буфера обмена",
+                "Clipboard history",
+                "剪贴板历史记录",
+            ),
+        ),
+        (
+            189.,
+            201.,
+            "s:native",
+            "\u{e737}",
+            pick("Windows на 16 сек", "Windows for 16s", "Windows 16 秒"),
+            pick(
+                "Показать штатную панель",
+                "Show Windows taskbar",
+                "显示 Windows 任务栏",
+            ),
+        ),
+    ] {
+        ui.rect(x, 374., w, 36., 13., CARD);
+        ui.raw_button(id, x, 374., w, 36., 13., tip);
+        ui.icon(x + 9., 374., 29., 36., g, 14.5, ui.accent);
+        ui.raw_text(x + 42., 374., w - 45., 36., label, 13.2, WHITE, 500);
+    }
 }
 pub const ACCENT_NAMES: [&str; 8] = [
     "Лаванда",
@@ -586,7 +569,13 @@ pub const ACCENT_NAMES: [&str; 8] = [
     "Роза",
     "Лёд",
 ];
-pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper::Controller) {
+pub fn appearance(
+    ui: &mut Ui,
+    o: &Config,
+    login: bool,
+    wall: &crate::wallpaper::Controller,
+    portable: bool,
+) {
     header(ui, "Вид и поведение", "s:controls");
     crate::style::entry(ui, o, wall);
     ui.rect(0., 105., 360., 73., 18., CARD);
@@ -657,7 +646,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
         ui.raw_text(x + 37., 186., w - 64., 36., label, 13.2, WHITE, 600);
         ui.icon(x + w - 30., 186., 26., 36., "\u{e76c}", 12., GREY);
     }
-    ui.rect(0., 229., 360., 335., 18., CARD);
+    ui.rect(0., 229., 360., 395., 18., CARD);
     for (i, (id, icon, label, on)) in [
         (
             "s:colors",
@@ -675,15 +664,26 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
             pick("Размеры и отступы", "Size and spacing", "大小与间距"),
             true,
         ),
+        ("s:arrange", "\u{e8a7}", crate::arrangement::title(), true),
         ("s:flat", "\u{ea3a}", "Скруглённые капсулы", !o.flat),
         ("s:motion", "\u{e945}", "Плавные переходы", o.motion),
         ("s:player", "\u{e8d6}", "Музыка и видео на панели", o.music),
+        (
+            "s:wave",
+            "",
+            pick("Волна плеера", "Player wave", "播放器波浪"),
+            o.dock.wave,
+        ),
         ("s:seconds", "\u{e823}", "Секунды на часах", o.seconds),
         ("s:overlay", "\u{e8a9}", "Поверх окон", o.overlay_windows),
         (
             "s:autohide",
             "\u{e70d}",
-            "Автоскрытие у нижнего края",
+            pick(
+                "Автоскрытие у края экрана",
+                "Auto-hide at the edge",
+                "在屏幕边缘自动隐藏",
+            ),
             o.auto_hide,
         ),
         (
@@ -704,12 +704,53 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .enumerate()
     {
         let y = 231.5 + 30. * i as f32;
-        if matches!(id, "s:sizes" | "s:colors") {
+        if id == "s:wave" {
+            ui.button(id, 3., y, 354., 30., 13., "Цвета и сила волны");
+            for (k, h) in [5., 10., 16., 9., 5.].into_iter().enumerate() {
+                ui.rect(
+                    15. + 4.0 * k as f32,
+                    y + 15. - h / 2.,
+                    2.4,
+                    h,
+                    1.2,
+                    ui.accent,
+                );
+            }
+            ui.raw_text(44., y, 182., 30., label, 13.5, WHITE, 600);
+            crate::wave::indicator(ui, o.dock.colors, 198., y + 15.);
+            if on {
+                ui.raw_center(
+                    269.,
+                    y,
+                    53.,
+                    30.,
+                    &format!("{}%", o.dock.strength),
+                    12.8,
+                    ui.accent,
+                    600,
+                );
+            } else {
+                ui.center(259., y, 65., 30., "Выключено", 11.3, GREY, 500);
+            }
+            ui.icon(322., y, 31., 30., "\u{e76c}", 13., WHITE);
+            continue;
+        }
+        if matches!(id, "s:sizes" | "s:colors" | "s:arrange") {
             ui.raw_button(id, 3., y, 354., 30., 13., "");
             ui.icon(12., y, 25., 30., icon, 15., ui.accent);
             ui.raw_text(44., y, 212., 30., label, 13.5, WHITE, 600);
             if id == "s:colors" {
                 crate::panel_color::entry(ui, o, y);
+            } else if id == "s:arrange" {
+                let (top, bottom) = o.arrangement.edges(o.music, o.islands, portable);
+                let label = if !top {
+                    pick("Внизу", "Bottom", "底部")
+                } else if !bottom {
+                    pick("Вверху", "Top", "顶部")
+                } else {
+                    pick("Два ряда", "Split", "分排")
+                };
+                ui.raw_center(241., y, 83., 30., label, 12.4, ui.accent, 600);
             } else {
                 ui.raw_center(
                     257.,
@@ -727,7 +768,11 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
         }
         let tip = match id {
             "s:overlay" => "Развёрнутые окна займут весь экран за панелью",
-            "s:autohide" => "Подведите курсор к нижнему краю, чтобы показать панель",
+            "s:autohide" => pick(
+                "Подведите курсор к краю экрана с панелью",
+                "Move to an edge with a panel to reveal it",
+                "将光标移到有面板的屏幕边缘",
+            ),
             "s:games" => "Скрывать на экране с полноэкранным видео или игрой",
             _ => label,
         };
@@ -805,6 +850,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
             WHITE,
             "Кнопки и поведение панели задач",
         ),
+        ("s:dock", "", "Dock", WHITE, "Dock и эффекты"),
         (
             "s:hotkeys",
             "\u{e765}",
@@ -823,15 +869,21 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .into_iter()
     .enumerate()
     {
-        let x = 122. * i as f32;
-        ui.rect(x, 571., 116., 44., 15., CARD);
-        ui.button(id, x, 571., 116., 44., 15., tip);
-        let x = x + 10.;
-        ui.icon(x, 571., 24., 44., g, 15., c);
-        ui.text(x + 27., 571., 77., 44., label, 13., c, 500);
+        let x = 91. * i as f32;
+        ui.rect(x, 631., 87., 44., 15., CARD);
+        ui.button(id, x, 631., 87., 44., 15., tip);
+        if id == "s:dock" {
+            ui.rect(x + 32.5, 638., 22., 11., 5.5, ui.accent);
+            for k in 0..3 {
+                ui.rect(x + 36. + k as f32 * 5.5, 641.5, 4., 4., 1.4, INK);
+            }
+        } else {
+            ui.icon(x, 633., 87., 21., g, 15., c);
+        }
+        ui.center(x + 2., 653., 83., 19., label, 12., c, 500);
     }
 }
-pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {
+pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 11]) {
     header(ui, "Управление", "s:look");
     ui.rect(0., 44., ui.width, 327., 17., CARD);
     for (i, (idx, title)) in [
@@ -842,13 +894,14 @@ pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {
         (8, "Календарь"),
         (6, "Заметки"),
         (9, "Калькулятор"),
+        (10, pick("Буфер обмена", "Clipboard", "剪贴板")),
         (3, "Временно показать Windows"),
         (1, "Выйти из «Лунокрая»"),
     ]
     .into_iter()
     .enumerate()
     {
-        let y = 50. + i as f32 * 35.;
+        let y = 47. + i as f32 * 32.;
         let key = if idx == 0 {
             if win { "Win" } else { "Выключено" }
         } else {
@@ -856,8 +909,8 @@ pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {
         };
         let key = tr(key);
         let w = 18. + (key.chars().count() as f32) * 6.45;
-        ui.text(19., y, 217., 35., title, 13.4, WHITE, 400);
-        ui.rect(ui.width - 18. - w, y + 6., w, 23., 7., 0xff313139);
+        ui.text(19., y, 217., 32., title, 13.4, WHITE, 400);
+        ui.rect(ui.width - 18. - w, y + 5., w, 23., 7., 0xff313139);
         ui.center(
             ui.width - 18. - w,
             y + 6.,

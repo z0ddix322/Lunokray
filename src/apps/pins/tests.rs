@@ -171,6 +171,33 @@ fn legacy_exe_and_native_model_use_the_original_position_only_once() {
 }
 
 #[test]
+fn legacy_path_and_matching_exe_do_not_double_a_new_native_model() {
+    let dir = Temp::new();
+    fs::write(
+        dir.profile(),
+        br#"[{"Id":"Q:\\Samples\\G.exe","Exe":"q:\\samples\\g.exe"},{"Id":"Q:\\Samples\\B.exe"}]"#,
+    )
+    .unwrap();
+    let model = App::new(
+        "G".into(),
+        format!("{SHELL}Example.G"),
+        sample('G').exe,
+        "Example.G".into(),
+    );
+    for _ in 0..2 {
+        let mut a = dir.open();
+        a.catalog[6] = model.clone();
+        a.imported = vec![model.clone(), sample('C')];
+        a.native_complete = true;
+        a.sync_pins();
+        a.rebuild(true);
+        assert_eq!(a.pins[0], model);
+        assert_eq!(order(&a), "GBC");
+        assert_eq!(Book::read(&dir.profile()).items.len(), 3);
+    }
+}
+
+#[test]
 fn duplicate_models_and_ambiguous_aliases_do_not_merge_unrelated_profiles() {
     let plain = sample('G');
     let app = |id: &str| {

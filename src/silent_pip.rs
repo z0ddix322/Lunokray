@@ -443,13 +443,14 @@ fn fit_frame(r: RECT, screens: &[crate::shell::Screen]) -> Option<RECT> {
         return None;
     }
     let edge = s.left + s.width;
+    let head = s.top + (s.reserved_top * s.dpi).round() as i32;
     let foot = s.top + s.height - (s.reserved * s.dpi).round() as i32;
-    if r.left >= s.left && r.top >= s.top && r.right <= edge && r.bottom <= foot {
+    if r.left >= s.left && r.top >= head && r.right <= edge && r.bottom <= foot {
         return None;
     }
     let pad = (8. * s.dpi).round() as i32;
     let max_w = s.width - 2 * pad;
-    let max_h = foot - s.top - 2 * pad;
+    let max_h = foot - head - 2 * pad;
     if max_w < 160 || max_h < 90 {
         return None;
     }
@@ -465,7 +466,7 @@ fn fit_frame(r: RECT, screens: &[crate::shell::Screen]) -> Option<RECT> {
     let w = ((w as f32 * factor).round() as i32).clamp(1, max_w);
     let h = ((h as f32 * factor).round() as i32).clamp(1, max_h);
     let left = r.left.clamp(s.left + pad, edge - pad - w);
-    let top = r.top.clamp(s.top + pad, foot - pad - h);
+    let top = r.top.clamp(head + pad, foot - pad - h);
     Some(RECT {
         left,
         top,
@@ -694,6 +695,7 @@ mod tests {
                 height: 2160,
                 dpi: 3.,
                 reserved: 48.,
+                reserved_top: 0.,
             },
             Screen {
                 left: -1920,
@@ -702,6 +704,7 @@ mod tests {
                 height: 1080,
                 dpi: 1.,
                 reserved: 0.,
+                reserved_top: 0.,
             },
         ];
         let overflow = RECT {
@@ -710,6 +713,20 @@ mod tests {
             right: 7362,
             bottom: 2874,
         };
+        let upper = [Screen {
+            reserved: 0.,
+            reserved_top: 48.,
+            ..screens[0]
+        }];
+        let cover = RECT {
+            left: 35,
+            top: 10,
+            right: 355,
+            bottom: 190,
+        };
+        let shifted = fit_frame(cover, &upper).unwrap();
+        assert_eq!((shifted.top, shifted.bottom), (56, 236));
+        assert!(fit_frame(shifted, &upper).is_none());
         let corrected = fit_frame(overflow, &screens).unwrap();
         assert_eq!(
             corrected,
@@ -793,6 +810,7 @@ mod tests {
             height: 2160,
             dpi: 3.,
             reserved: 48.,
+            reserved_top: 0.,
         };
         let at = RECT {
             left: 7386,

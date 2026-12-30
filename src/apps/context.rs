@@ -58,7 +58,7 @@ impl Menu {
             | Action::Window(_, WindowCommand::State(PeekAction::Close))
             | Action::Batch(_, PeekAction::Close) => 3,
             Action::Program(_) => 4,
-            Action::ShowInDock | Action::ShiftIcon(_) => 5,
+            Action::ShowInDock | Action::ShiftIcon(_) | Action::DockFolder(_) => 5,
             Action::Document(_) => 6,
             _ => 0,
         };
@@ -197,6 +197,7 @@ impl Apps {
             menu.program(name, "\u{e7f4}", Action::Manage);
             menu.close_windows(windows);
         }
+        self.folder_context(a, &mut menu);
         if a.can_launch() {
             files::file_items(&mut menu, a);
         }

@@ -47,6 +47,7 @@ impl Bar {
             return;
         }
         if !system::launch(path, args) {
+            self.apps.launch_failed(path);
             self.apps.window_fx.cancel();
             self.toast("Не удалось открыть приложение");
         }
@@ -70,7 +71,7 @@ impl Bar {
             self.toast(&format!("{}   {vol} %", crate::i18n::tr("Громкость")));
         }
     }
-    fn mute(&mut self) {
+    pub(crate) fn mute(&mut self) {
         if self.safe || self.routing.busy() {
             return;
         }
@@ -231,7 +232,7 @@ impl Bar {
                     keys.enable(cfg.start_key);
                 }
             }
-            "s:reset" => cfg.order = IDS.map(String::from),
+            "s:reset" => cfg.restore_layout(),
             "s:auto" => {
                 if !self.safe {
                     if config::toggle_auto(&self.data).is_err() {
@@ -273,13 +274,17 @@ impl Bar {
         if self.page == "gallery" && index == CONTROL && self.gallery_event(&event) {
             return;
         }
-        if self.taskbar_event(&event) {
+        if (index == CONTROL && self.clips_event(&event))
+            || self.arrange_event(&event)
+            || self.dock_event(&event)
+            || self.taskbar_event(&event)
+        {
             return;
         }
         if event.kind == Kind::Right && crate::contextual::menu(self, index, id) {
             return;
         }
-        if index == CONTROL
+        if matches!(index, CONTROL | POWER)
             && (self.theme_event(&event) || self.notice_event(&event) || self.quick_event(&event))
         {
             return;
@@ -335,6 +340,7 @@ impl Bar {
         if let Kind::Wheel(steps) = event.kind
             && (index == CONTROL
                 && (self.expanded() != Some(CONTROL) || id == "s:dial" || id == "s:mute")
+                || index == SOUND
                 || index == MUSIC && self.expanded() != Some(MUSIC))
         {
             self.sound_change(steps.clamp(-6, 6) * 2);
@@ -349,6 +355,10 @@ impl Bar {
             let from_picker = id.starts_with("v:");
             let selected = if from_picker {
                 self.pip.selected()
+            } else if self.sound.showing_local() {
+                None
+            } else if self.expanded() != Some(MUSIC) {
+                self.pip.pill_video()
             } else {
                 self.pip.quick()
             };
@@ -369,7 +379,12 @@ impl Bar {
             }
             self.dirty(index);
             let result = if id.starts_with("a:") {
-                self.apps.event(&event)
+                let before = self.apps.width();
+                let result = self.apps.event(&event);
+                if (self.apps.width() - before).abs() > 0.01 {
+                    self.reposition(155, false);
+                }
+                result
             } else if id.starts_with("p:") {
                 self.planner.event(&event)
             } else {
@@ -396,6 +411,14 @@ impl Bar {
             return;
         }
         if id.starts_with("v:") {
+            if index == MUSIC
+                && self.expanded() != Some(MUSIC)
+                && id.starts_with("v:go:")
+                && (self.sound.showing_local()
+                    || self.pip.pill_video().is_none_or(|p| p.label() != id))
+            {
+                return;
+            }
             self.video(id);
             return;
         }
@@ -420,6 +443,8 @@ impl Bar {
             "s:colors" => self.toggle("colors"),
             "s:gallery" => self.toggle("gallery"),
             "s:hub" => self.toggle("hub"),
+            "s:clips" => self.toggle("clips"),
+            "s:arrange" => self.toggle("arrange"),
             "s:controls" => self.toggle("controls"),
             "s:speaker" => self.toggle("outputs"),
             "s:look" => self.toggle("look"),
@@ -444,9 +469,17 @@ impl Bar {
             "s:lang" => {
                 let active = self.external;
                 self.close(true);
-                if !self.safe {
-                    system::switch_language(active);
+                if !self.safe && !system::switch_language(active) {
+                    self.toast(crate::i18n::pick(
+                        "Не удалось сменить раскладку",
+                        "Could not switch input language",
+                        "无法切换输入法",
+                    ));
                 }
+                self.next_poll = std::time::Instant::now();
+                self.next_tick = self
+                    .next_tick
+                    .min(self.next_poll + std::time::Duration::from_millis(32));
             }
             "s:display" => self.launch("ms-settings:display", ""),
             "s:snip" => self.launch("ms-screenclip:", ""),
@@ -491,6 +524,7 @@ impl Bar {
             7 => self.toggle("clock"),
             8 => self.toggle("calendar"),
             9 => self.toggle("calc"),
+            10 => self.toggle("clips"),
             _ => (),
         }
     }

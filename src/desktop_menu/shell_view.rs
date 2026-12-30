@@ -39,6 +39,7 @@ mod inspect;
 #[cfg(feature = "review")]
 pub(super) use inspect::test_folder_view;
 mod list;
+mod shelf;
 
 pub(super) struct Resolver {
     api: IUIAutomation2,
@@ -651,7 +652,15 @@ impl Plan {
         resolver.origin(self.site) == Some(expected) && self.still_selected()
     }
     // Called only after an enabled action in the visible menu was committed.
-    pub fn execute(self, parent: HWND, sub: Option<Flyout>, action: Action) {
+    pub fn execute(
+        self,
+        parent: HWND,
+        sub: Option<Flyout>,
+        action: Action,
+        shelf: &crate::shelf::Shelf,
+        gesture: &super::Gesture,
+        point: POINT,
+    ) {
         if action == Action::Cancel
             || !self.target.allows(sub, action)
             || self.unchanged().is_none()
@@ -660,6 +669,8 @@ impl Plan {
         }
         if action == Action::Native {
             self.site.native();
+        } else if action == Action::AddToShelf {
+            self.put_on_shelf(shelf, gesture, point);
         } else {
             // A started command or a failed provider must never open the
             // Shell menu on the next left click. Native is an explicit action.
@@ -778,7 +789,7 @@ impl Plan {
                         })
                         .ok()
                 }
-                Native | Fly(_) | Cancel => Some(()),
+                Native | AddToShelf | Fly(_) | Cancel => Some(()),
             }
         }
     }

@@ -11,7 +11,7 @@ use crate::{
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, RECT};
 
-pub const SLOT: usize = 5;
+pub const SLOT: usize = crate::layout::N + 1;
 const SHOW: Duration = Duration::from_millis(280);
 const TRANSFER: Duration = Duration::from_millis(225);
 const SWITCH: Duration = Duration::from_millis(85);
@@ -40,7 +40,21 @@ fn layout(sw: f32, sh: f32, anchor: Rect, total: usize) -> (Place, usize) {
         (columns as f32) * 247. + PAD * 2. - GAP
     })
     .min(available);
-    let bottom = (anchor.y - 8.).min(sh - 2.).round();
+    let natural = HEIGHT + if total > columns { PAGER } else { 0. };
+    let under = anchor.y < sh * 0.5;
+    let room = if under {
+        sh - anchor.y - anchor.h - 14.
+    } else {
+        anchor.y - 14.
+    };
+    let h = natural.min(room.max(86.));
+    let bottom = if under {
+        anchor.y + anchor.h + 8. + h
+    } else {
+        anchor.y - 8.
+    }
+    .min(sh - 2.)
+    .round();
     let x = (anchor.x + (anchor.w - width) / 2.)
         .clamp(8., (sw - width - 8.).max(8.))
         .round();
@@ -48,7 +62,7 @@ fn layout(sw: f32, sh: f32, anchor: Rect, total: usize) -> (Place, usize) {
         Place {
             x,
             w: width,
-            h: (HEIGHT + if total > columns { PAGER } else { 0. }).min((bottom - 6.).max(86.)),
+            h,
             bottom,
             r: 20.,
             alpha: 1.,
@@ -145,7 +159,8 @@ impl Popup {
         };
         self.place = self.goal;
         self.place.alpha = 1. - (1. - t).powi(3);
-        self.place.bottom += (1. - self.place.alpha) * 6.;
+        let sign = if self.goal.rect().y < 100. { -1. } else { 1. };
+        self.place.bottom += sign * (1. - self.place.alpha) * 6.;
         t < 1.
     }
     pub fn shown(&self) -> usize {
@@ -553,7 +568,7 @@ impl Bar {
     }
     pub fn build_peek(&mut self) -> windows::core::Result<()> {
         if let Some(p) = &mut self.peek
-            && (p.refresh || p.layer.is_none() || self.changed & 32 != 0)
+            && (p.refresh || p.layer.is_none() || self.changed & (1 << SLOT) != 0)
         {
             let mut ui = Ui::new(p.goal.w, p.goal.h, self.cfg.color());
             ui.hover = self.hover.clone();

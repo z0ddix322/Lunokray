@@ -315,6 +315,7 @@ fn document_label(path: &str, paths: &[String]) -> Option<String> {
 
 impl Apps {
     pub fn clear_context(&mut self) {
+        self.folders.close_panel();
         self.menu = Menu::default();
     }
     pub(super) fn recent_for(&mut self, a: &App) -> Vec<Cmd> {

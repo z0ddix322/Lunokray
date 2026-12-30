@@ -79,7 +79,7 @@ impl Selection {
     pub(crate) fn pick(&self, group: usize, page: &str) -> Choice {
         let key = match page {
             "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "pointers" | "gallery"
-            | "sizes" | "colors" => "look",
+            | "sizes" | "colors" | "dock" | "wave" => "look",
             "notices_access" => "notices",
             p => p,
         };
@@ -829,7 +829,7 @@ impl Bar {
         if page == "themes" {
             self.themes.draft
         } else {
-            self.cfg.themes.pick(slot, page)
+            self.cfg.themes.pick(crate::layout::family(slot), page)
         }
     }
     pub fn theme_wallpaper(&self) -> Option<&Image> {

@@ -36,6 +36,7 @@ pub(super) enum Action {
     Cancel,
     Open,
     OpenWith,
+    AddToShelf,
     Properties,
     FolderProperties,
 }
@@ -205,6 +206,9 @@ impl Target {
                 if s.count == 1 && !s.folder {
                     v.push(r(OpenWith, "Открыть с помощью", "\u{e8a5}"));
                 }
+                if s.count > 0 {
+                    v.push(r(AddToShelf, "На полку", "\u{e8b7}"));
+                }
                 v.push(r(Properties, "Свойства", "\u{e946}").key("Alt+Enter"));
                 v.push(native);
                 v
@@ -241,6 +245,7 @@ mod tests {
         for action in [
             Action::Cut,
             Action::Copy,
+            Action::AddToShelf,
             Action::Properties,
             Action::Native,
         ] {
@@ -255,6 +260,29 @@ mod tests {
             assert!(!group.allows(None, action));
         }
         assert!(group.allows(Some(Flyout::Delete), Action::ConfirmDelete));
+    }
+
+    #[test]
+    fn shelf_is_a_selection_command_only() {
+        for folder in [true, false] {
+            for count in [0, 1, 2, 653] {
+                let selected = Target::Selected(Selection {
+                    folder,
+                    count,
+                    delete: true,
+                    ..Default::default()
+                });
+                assert_eq!(selected.allows(None, Action::AddToShelf), count > 0);
+                assert!(!selected.allows(Some(Flyout::Delete), Action::AddToShelf));
+            }
+        }
+        for explorer in [true, false] {
+            let background = Target::Background(Background {
+                explorer,
+                ..Default::default()
+            });
+            assert!(!background.allows(None, Action::AddToShelf));
+        }
     }
 
     #[test]

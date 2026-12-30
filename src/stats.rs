@@ -78,9 +78,14 @@ impl Stats {
             if p.alpha < 0.7 {
                 continue;
             }
-            r.drift_px = r
-                .drift_px
-                .max((p.bottom - r.opener[i].bottom).abs() * screen.dpi);
+            let initial = r.opener[i];
+            let anchored_top = initial.rect().y < sh - initial.bottom;
+            let drift = if anchored_top {
+                p.rect().y - initial.rect().y
+            } else {
+                p.bottom - initial.bottom
+            };
+            r.drift_px = r.drift_px.max(drift.abs() * screen.dpi);
             let edge = (-p.x)
                 .max(-p.rect().y)
                 .max(p.x + p.w - sw)
@@ -118,7 +123,11 @@ impl Bar {
                 continue;
             }
             let mut q = p.rect();
-            q.y += self.visibility.presented;
+            q.y += if self.cfg.arrangement.top[i] {
+                -self.visibility.presented
+            } else {
+                self.visibility.presented
+            };
             let scale = self.screen.dpi;
             let (l, t, ww, hh) = (
                 (q.x * scale).round() as i32,
@@ -135,6 +144,7 @@ impl Bar {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let displays=self.displays.iter().map(|(h,s)|{
             let handle=HWND(*h as _);
+            let idle=self.idle_for(*s);
             let (maximized,aligned)=shell::work_area::report(handle);
             let mut r=RECT::default();
             let placed=unsafe{GetWindowRect(handle,&mut r)}.is_ok()
@@ -142,8 +152,12 @@ impl Bar {
             serde_json::json!({"Bounds":[s.left,s.top,s.width,s.height],"Dpi":s.dpi,
                 "ReservedPx":(s.reserved*s.dpi).round() as i32,
                 "RequestedPx":shell::work_area::requested(handle),
+                "ReservedTopPx":shell::work_area::top_depth(handle),
+                "WorkTopPx":(s.reserved_top*s.dpi).round() as i32,
+                "RequestedTopPx":shell::work_area::requested_top(handle),
+                "CalculatedTopPx":idle.depth(*s,self.cfg.overlay_windows||self.cfg.auto_hide,true),
                 "Maximized":maximized,"Aligned":aligned,
-                "CalculatedPx":self.geometry().work_depth(*s,self.cfg.overlay_windows||self.cfg.auto_hide),
+                "CalculatedPx":idle.work_depth(*s,self.cfg.overlay_windows||self.cfg.auto_hide),
                 "Active":handle==self.hwnd,"Placed":placed,"Shown":unsafe{IsWindowVisible(handle).as_bool()},
                 "Fullscreen":!self.safe && s.covered_fullscreen()})
         }).collect::<Vec<_>>();
@@ -173,6 +187,17 @@ impl Bar {
         document["UiLanguage"] = serde_json::json!(crate::i18n::language().tag());
         document["LanguagePreference"] = serde_json::json!(self.cfg.language.tag());
         document["Islands"] = serde_json::json!(self.cfg.islands);
+        document["Dock"] = self.dock_status();
+        let (groups, members, open) = self.apps.folder_counts();
+        document["Groups"] = serde_json::json!({"Count":groups,"Members":members,"Expanded":open});
+        document["HiddenTrayItems"] = serde_json::json!(self.tray.hidden_count());
+        let (seen, stable) = self.tray.identity_counts();
+        document["TraySnapshot"] = serde_json::json!({"Count":seen,"Persistent":stable});
+        document["ClipHistory"] = serde_json::json!(self.cfg.clip_history);
+        document["Arrangement"] = serde_json::json!(self.cfg.arrangement);
+        document["CenteredPopup"] =
+            serde_json::json!(self.center.last.map(|p| [p.x, p.rect().y, p.w, p.h]));
+        document["Banners"] = serde_json::json!({"Position":self.cfg.banners.position_name(),"Top":self.cfg.banners.at_top(),"Glow":self.cfg.banners.glow_enabled(),"Seconds":self.cfg.banners.duration()});
         document["OverlayWindows"] = serde_json::json!(self.cfg.overlay_windows);
         let mut idle = self.geometry();
         idle.active = None;
@@ -180,7 +205,14 @@ impl Bar {
             "Sizes": self.cfg.sizes, "Bottom": self.cfg.bottom,
             "HeightPx": (idle.row()[crate::layout::APPS].h * self.screen.dpi).round() as i32
         });
-        document["PanelAppearance"] = serde_json::json!({"PanelColors":self.cfg.panel_colors, "Spring":self.cfg.spring_enabled(), "PowerIndicator":self.cfg.islands && self.devices.state.portable, "SystemWidth":self.widths()[crate::layout::CONTROL]});
+        let system_width: f32 = idle
+            .widths
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| crate::layout::family(*i) == crate::layout::CONTROL)
+            .map(|(_, width)| *width)
+            .sum();
+        document["PanelAppearance"] = serde_json::json!({"PanelColors":self.cfg.panel_colors, "Spring":self.cfg.spring_enabled(), "PowerIndicator":self.cfg.islands && self.devices.state.portable, "SystemWidth":system_width, "Slots":crate::layout::IDS,"Order":self.cfg.order});
         document["DesktopMenu"] =
             serde_json::json!(self.desktop_menu.as_ref().is_some_and(|menu| menu.ready()));
         if let Some(menu) = &self.desktop_menu {

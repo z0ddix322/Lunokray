@@ -86,10 +86,16 @@ impl Display {
         } else if preview {
             [8., 16., 11., 6.]
         } else {
-            self.bars.map(|v| REST + 15. * v)
+            Self::scaled(self.bars)
         }
     }
 
+    pub(super) fn scaled(levels: [f32; 4]) -> [f32; 4] {
+        levels.map(|v| REST + 15. * v.clamp(0., 1.))
+    }
+    pub(super) fn current_peak(&self) -> f32 {
+        self.history[3]
+    }
     pub(super) fn reset(&mut self) {
         if self.last.is_some() {
             *self = Self::default();

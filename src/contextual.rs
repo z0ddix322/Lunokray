@@ -85,7 +85,7 @@ fn zone(index: usize, id: &str, expanded: bool, page: &str) -> Option<Zone> {
             _ => None,
         };
     }
-    match (index, id) {
+    match (crate::layout::family(index), id) {
         (_, "") => Some(Zone::Bar),
         (APPS, "s:launcher") => Some(Start),
         (APPS, "s:search") => Some(Search),
@@ -125,6 +125,7 @@ const TASKBAR: Item = (
     Choice::Settings("ms-settings:taskbar"),
 );
 const LOOK: Item = ("Настройки «Лунокрая»", "\u{e790}", Choice::Panel("look"));
+const PLACE: Item = ("Расположение блоков", "\u{e8a7}", Choice::Panel("arrange"));
 const AUDIO: Item = (
     "Выбор устройства звука",
     "\u{e7f6}",
@@ -209,6 +210,7 @@ fn items(place: Zone, o: Options) -> Menu {
                 ("Размеры и отступы", "\u{e9e9}", Panel("sizes")),
                 ("Галерея стилей", "\u{e771}", Panel("gallery")),
                 ("Цвет и прозрачность", "\u{e790}", Panel("colors")),
+                PLACE,
                 ("Кнопки и поведение панели", "\u{e9d2}", Panel("taskbar")),
                 ("Системные инструменты", "\u{e765}", Panel("system_tools")),
                 ("Рабочий стол", "\u{e7f4}", Desktop),
@@ -372,6 +374,7 @@ fn items(place: Zone, o: Options) -> Menu {
                     "\u{e92e}",
                     Settings("ms-settings:keyboard-advanced"),
                 ),
+                PLACE,
             ],
         ),
         Zone::Hub => (

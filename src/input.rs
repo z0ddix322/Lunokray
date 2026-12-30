@@ -39,9 +39,10 @@ fn icon_id(id: &str) -> bool {
 fn slider(id: &str) -> bool {
     matches!(
         id,
-        "m:seek" | "m:volume" | "s:dial" | "s:light" | "quick:slider"
+        "m:seek" | "m:volume" | "s:dial" | "s:light" | "quick:slider" | "dock:strength"
     ) || id.starts_with("size:track:")
         || id.starts_with("color:track:")
+        || id.starts_with("wave:track:")
 }
 fn item(i: usize, l: &Layer, p: Place, expanded: bool, x: f32, y: f32) -> Option<Target> {
     if p.alpha < 0.7 || !p.rect().contains(x, y) {
@@ -84,14 +85,29 @@ impl Bar {
             return Some(t);
         }
         if let Some((l, p)) = &self.menu
-            && let Some(t) = item(4, l, *p, true, x, y)
+            && let Some(t) = item(
+                if self.centered_apps() { APPS } else { N },
+                l,
+                if self.centered() {
+                    self.center.last.unwrap_or(*p)
+                } else {
+                    *p
+                },
+                true,
+                x,
+                y,
+            )
         {
             return Some(t);
         }
-        for i in 0..4 {
+        for i in 0..N {
             if let Some(l) = &self.layers[i] {
                 let mut place = self.shown[i];
-                place.bottom += self.visibility.presented;
+                place.bottom += if self.cfg.arrangement.top[i] {
+                    -self.visibility.presented
+                } else {
+                    self.visibility.presented
+                };
                 if let Some(t) = item(i, l, place, self.expanded() == Some(i), x, y) {
                     return Some(t);
                 }
@@ -101,6 +117,16 @@ impl Bar {
     }
     fn hover_to(&mut self, candidate: Option<Target>) {
         let now = Instant::now();
+        let local_x = candidate
+            .as_ref()
+            .filter(|t| t.index == APPS && !t.inside && t.id.starts_with("a:t:"))
+            .map(|t| (self.pointer.0 - t.bounds.x) / t.scale);
+        if self.apps.dock_pointer(local_x) {
+            self.dirty(APPS);
+            if self.cfg.motion {
+                self.hover_fx = now + Duration::from_millis(155);
+            }
+        }
         let id = candidate
             .as_ref()
             .map(|t| t.id.as_str())
@@ -112,7 +138,7 @@ impl Bar {
             popup.clear_large();
         }
         if !self.hover.is_empty() {
-            for i in 0..4 {
+            for i in 0..N {
                 if self.layers[i]
                     .as_ref()
                     .is_some_and(|l| l.ui.hits.iter().any(|h| h.id == self.hover))
@@ -124,7 +150,7 @@ impl Bar {
                 self.dirty(crate::peek::SLOT);
             }
             if self.menu.is_some() {
-                self.dirty(4);
+                self.dirty(N);
             }
         }
         self.hover = id.to_owned();
@@ -164,7 +190,7 @@ impl Bar {
             self.editor.reset();
             self.editor.focus(&t.id, &value);
         }
-        if !old && t.id == "color:hex" {
+        if !old && matches!(t.id.as_str(), "color:hex" | "wave:hex") {
             self.editor.base = 0;
         } else {
             self.editor.select(pos, old && extend);
@@ -229,6 +255,9 @@ impl Bar {
             drag_since: None,
             origin: self.shown,
             order: self.cfg.order.clone(),
+            top: self.cfg.arrangement.top,
+            groups: self.cfg.arrangement.groups,
+            join: None,
             button,
             icon_drag: false,
         });
@@ -241,31 +270,74 @@ impl Bar {
             }
         }
     }
-    fn reorder(&mut self, i: usize, x: f32) {
-        let row = self.motion.to;
-        let seq = self.cfg.sequence();
-        let Some(src) = seq.iter().position(|k| *k == i) else {
+    fn reorder(&mut self, i: usize, center: f32) {
+        let (x, y) = self.pointer;
+        let h = self.screen.logical().1;
+        let top = self.cfg.arrangement.top[i];
+        let upper = if top { y < h * 0.68 } else { y <= h * 0.32 };
+        let Some(press) = self.press.as_ref() else {
             return;
         };
-        let mut dst = src;
-        for (j, &k) in seq.iter().enumerate() {
-            if i == k || row[k].alpha < 0.5 {
-                continue;
+        let row = self.motion.to;
+        let now = Instant::now();
+        let same_rail =
+            |k: usize| i != k && row[k].alpha > 0.5 && self.cfg.arrangement.top[k] == upper;
+        let pulled = (y - press.start.1).abs() > (press.origin[i].h * 0.60).clamp(16., 50.);
+        let ordered = self.cfg.sequence();
+        let mut changed = top != upper;
+        let mut groups = self.cfg.arrangement.groups;
+        let linked_here = ordered.iter().any(|&k| same_rail(k) && groups.linked(i, k));
+        let outside = linked_here
+            && !ordered.iter().any(|&k| {
+                (i == k || (same_rail(k) && groups.linked(i, k)))
+                    && x >= row[k].x - 7.
+                    && x <= row[k].x + row[k].w + 7.
+            });
+        if changed || pulled || outside {
+            groups.detach(i);
+        }
+        let in_target = |k: usize| {
+            if !same_rail(k) || groups.linked(i, k) {
+                return false;
             }
-            let center = row[k].x + row[k].w * 0.5;
-            if j < src && x < center {
-                dst = dst.min(j);
+            let mut r = row[k].rect();
+            let margin = (r.w * 0.13).min(12.);
+            r.x += margin;
+            r.w -= 2. * margin;
+            r.y -= 5.;
+            r.h += 10.;
+            r.contains(x, y)
+        };
+        // Do not move the prospective neighbour out from under the pointer.
+        // Quick crossings still reorder. A steady 380 ms dwell joins on Up.
+        let candidate = ordered.into_iter().find(|&k| in_target(k));
+        let keep = press.join.filter(|j| Some(j.target) == candidate);
+        self.press.as_mut().unwrap().join =
+            keep.or_else(|| candidate.map(|target| crate::clusters::Join { target, since: now }));
+        changed |= groups != self.cfg.arrangement.groups;
+        self.cfg.arrangement.top[i] = upper;
+        self.cfg.arrangement.groups = groups;
+        if candidate.is_none() {
+            let src = ordered.iter().position(|&k| k == i).unwrap_or_default();
+            let mut dst = src;
+            for (j, &k) in ordered.iter().enumerate() {
+                if k == i || row[k].alpha < 0.5 || self.cfg.arrangement.top[k] != upper {
+                    continue;
+                }
+                let mid = row[k].x + row[k].w * 0.5;
+                if j < src && center < mid {
+                    dst = dst.min(j)
+                }
+                if j > src && center > mid {
+                    dst = dst.max(j)
+                }
             }
-            if j > src && x > center {
-                dst = dst.max(j);
+            if src != dst {
+                self.cfg.position_by(i, ordered[dst], dst > src);
+                changed = true;
             }
         }
-        if dst != src {
-            if dst > src {
-                self.cfg.order[src..=dst].rotate_left(1);
-            } else {
-                self.cfg.order[dst..=src].rotate_right(1);
-            }
+        if changed {
             self.reposition(158, false);
         }
         self.redraw = true;
@@ -312,7 +384,7 @@ impl Bar {
                 }
                 return;
             }
-            if !p.is_drag && !t.inside && self.page.is_empty() && delta.abs() > 9. {
+            if !p.is_drag && !t.inside && t.index < N && self.page.is_empty() && d > 9. {
                 p.is_drag = true;
                 p.drag_since = self.cfg.spring_enabled().then(Instant::now);
             }
@@ -338,6 +410,9 @@ impl Bar {
             if p.target.id.starts_with("color:track:") {
                 self.cancel_color_drag();
             }
+            if p.target.id.starts_with("wave:track:") || p.target.id == "dock:strength" {
+                self.cancel_wave_drag();
+            }
             if p.target.id == "m:seek" {
                 self.sound.cancel_seek();
             }
@@ -350,6 +425,8 @@ impl Bar {
             }
             if p.is_drag {
                 self.cfg.order = p.order;
+                self.cfg.arrangement.top = p.top;
+                self.cfg.arrangement.groups = p.groups;
                 self.reposition(155, true);
             }
             self.dirty(p.target.index);
@@ -366,7 +443,8 @@ impl Bar {
         }
         if button == 0
             && self.press.as_ref().is_some_and(|p| {
-                p.target.index == APPS && icon_id(&p.target.id)
+                p.is_drag
+                    || p.target.index == APPS && icon_id(&p.target.id)
                     || p.target.id.starts_with("tray:item:")
             })
         {
@@ -403,15 +481,40 @@ impl Bar {
                 self.dirty(APPS);
                 return;
             }
+            if commit && t.id.starts_with("a:t:") {
+                self.apps.follow_icons(x, y, !self.safe && keys::held(17));
+            }
             if !self.apps.finish_icons(commit) {
                 self.toast("Не удалось сохранить порядок значков");
             }
+            self.reposition(155, false);
             self.hover.clear();
             self.clear_tip();
             self.hover_fx = Instant::now() + Duration::from_millis(135);
             return;
         }
         if p.is_drag {
+            if !captured || (!self.safe && keys::held(27)) {
+                self.cfg.order = p.order;
+                self.cfg.arrangement.top = p.top;
+                self.cfg.arrangement.groups = p.groups;
+            } else if let Some(join) = p.join {
+                let k = join.target;
+                let pl = self.motion.to[k];
+                let mid = pl.x + pl.w * 0.5;
+                let after = if (x - mid).abs() < 2. {
+                    p.origin[t.index].x < p.origin[k].x
+                } else {
+                    x > mid
+                };
+                if join.progress(Instant::now()) >= 1. {
+                    self.cfg.join_by(t.index, k, after);
+                } else {
+                    self.cfg.position_by(t.index, k, after);
+                }
+            }
+            self.hover.clear();
+            self.clear_tip();
             self.settings_changed();
             self.reposition(165, true);
             return;
@@ -419,6 +522,10 @@ impl Bar {
         if button == 0 && slider(&t.id) {
             if t.id.starts_with("size:track:") && !captured {
                 self.cancel_size_drag();
+                return;
+            }
+            if !captured && (t.id.starts_with("wave:track:") || t.id == "dock:strength") {
+                self.cancel_wave_drag();
                 return;
             }
             if t.id.starts_with("color:track:") && !captured {
@@ -431,7 +538,7 @@ impl Bar {
         if t.index == crate::peek::SLOT && self.target(x, y).is_none_or(|s| s.id != t.id) {
             return;
         }
-        let bare_context = button == 1 && !t.inside && t.index < 4;
+        let bare_context = button == 1 && !t.inside && t.index < N;
         if !t.bounds.contains(x, y) || t.id.is_empty() && !bare_context {
             return;
         }
@@ -442,7 +549,10 @@ impl Bar {
         {
             return;
         }
-        self.menu_anchor = (x, y);
+        // Keep a context menu pinned to its opener while editing its own controls.
+        if self.page != "appmenu" || t.index != N {
+            self.menu_anchor = (x, y);
+        }
         let kind = match button {
             1 => Kind::Right,
             2 => Kind::Middle,
@@ -544,7 +654,7 @@ impl Bar {
     fn changed_text(&mut self, value: String) {
         if let Some(i) = self
             .expanded()
-            .or_else(|| (self.page == "colors").then_some(N))
+            .or_else(|| self.floating_page().then_some(N))
         {
             let e = Event {
                 id: self.editor.focus.clone(),
@@ -612,6 +722,12 @@ impl Bar {
         }
         if self.page.is_empty() {
             return false;
+        }
+        if self.page == "clips" && self.clips_key(k, ctrl, shift) {
+            return true;
+        }
+        if self.page == "wave" && !ctrl && self.wave_key(k, shift) {
+            return true;
         }
         if self.page == "colors" && !ctrl && self.color_key(k, shift) {
             return true;

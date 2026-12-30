@@ -251,6 +251,7 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
         "Параметры" => ("Settings", "设置"),
         "Параметры ввода" => ("Typing settings", "输入设置"),
         "Параметры звука" => ("Sound settings", "声音设置"),
+        "Расположение блоков" => ("Panel layout", "面板布局"),
         "Параметры клавиатуры" => ("Keyboard settings", "键盘设置"),
         "Параметры микрофона" => ("Microphone settings", "麦克风设置"),
         "Параметры панели задач" => ("Taskbar settings", "任务栏设置"),

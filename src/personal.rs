@@ -190,6 +190,10 @@ impl Bar {
         crate::panel_color::MenuStyle::from_config(&self.cfg, self.screen.reserved)
     }
     pub(crate) fn sync_context_style(&self) {
+        self.shelf.set_style(self.context_style());
+        if let Some(preview) = &self.file_preview {
+            preview.set_style(self.context_style());
+        }
         if let Some(menu) = &self.desktop_menu {
             menu.set_style(self.context_style());
         }
@@ -229,12 +233,14 @@ impl Bar {
             return;
         }
         let active = self.pause_until.is_none();
+        self.sync_extras();
         self.apply_pointers(false);
         if active && self.cfg.desktop_menu {
             if self.desktop_menu.is_none() {
                 self.desktop_menu = crate::desktop_menu::DesktopMenu::start(
                     self.primary_hwnd,
                     self.context_style(),
+                    self.shelf.clone(),
                 );
                 if self.desktop_menu.is_none() {
                     self.cfg.desktop_menu = false;

@@ -268,6 +268,9 @@ fn private_selection(view: &IShellView, list: HWND) -> Result<(), &'static str> 
             .map_err(|_| "single")?;
         let (target, first) = selection_target(&folder, 1).map_err(|_| "read first")?;
         let current = folder.GetSelection(false).map_err(|_| "single query")?;
+        if !crate::file_preview::check_folder(&folder) {
+            return Err("file preview");
+        }
         if !target.allows(None, Action::Open) || same_items(&first, &current).is_none() {
             return Err("single snapshot");
         }
@@ -499,6 +502,7 @@ mod large {
                 })?;
                 if !matches!(target, Target::Selected(s) if s.count == COUNT as u32)
                     || target.allows(None, Action::Rename)
+                    || !target.allows(None, Action::AddToShelf)
                     || snapshot.GetCount().ok() != Some(COUNT as u32)
                 {
                     return Err("invalid group target");
@@ -523,12 +527,25 @@ mod large {
                 }
             }
 
-            // Replace the last member, leaving the longest possible common
-            // prefix. Count-only checks and partial comparisons must fail.
             let baseline = first.ok_or("no snapshot")?;
             if !valid() {
                 return Err("stale list");
             }
+            // Exercise the file command only against this private view. Use
+            // a detached shelf with no popup. Never record the item names.
+            let scratch = crate::shelf::Shelf::default();
+            let read = Instant::now();
+            let paths = shelf::read(&baseline, COUNT as u32, || true).map_err(|_| "shelf read")?;
+            report["shelfReadUs"] = json!(read.elapsed().as_micros());
+            if !valid() || !scratch.add(paths) || scratch.len() != COUNT as usize {
+                return Err("incomplete shelf selection");
+            }
+            report["shelfCount"] = json!(scratch.len());
+            let after = folder.GetSelection(false).map_err(|_| "after shelf")?;
+            same_items(&baseline, &after).ok_or("shelf changed selection")?;
+
+            // Replace the last member, leaving the longest possible common
+            // prefix. Count-only checks and partial comparisons must fail.
             folder
                 .SelectItem(COUNT - 1, SVSI_DESELECT.0 as u32)
                 .map_err(|_| "remove one")?;

@@ -1,4 +1,4 @@
-use crate::layout::IDS;
+use crate::layout::{FAMILIES, IDS, N, default_order};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,10 @@ pub struct Config {
     pub pointer_style: crate::pointers::Design,
     pub overlay_windows: bool,
     pub taskbar: crate::taskbar::Options,
-    pub order: [String; 4],
+    #[serde(alias = "Crown")]
+    pub dock: crate::dock::Options,
+    #[serde(deserialize_with = "crate::clusters::read_order")]
+    pub order: [String; N],
     pub accent: usize,
     pub motion: bool,
     pub calm: bool,
@@ -24,6 +27,9 @@ pub struct Config {
     pub themes: crate::themes::Selection,
     pub windows_notices: bool,
     pub notice_banners: bool,
+    pub banners: crate::banner::Options,
+    pub arrangement: crate::arrangement::Options,
+    pub clip_history: bool,
     pub exclusive_banners: bool,
     pub music: bool,
     pub start_key: bool,
@@ -60,7 +66,8 @@ impl Default for Config {
             pointer_style: Default::default(),
             overlay_windows: false,
             taskbar: Default::default(),
-            order: IDS.map(String::from),
+            dock: Default::default(),
+            order: default_order(),
             accent: 0,
             motion: true,
             calm: false,
@@ -68,6 +75,9 @@ impl Default for Config {
             themes: Default::default(),
             windows_notices: false,
             notice_banners: true,
+            banners: Default::default(),
+            arrangement: Default::default(),
+            clip_history: true,
             exclusive_banners: false,
             music: true,
             start_key: true,
@@ -103,7 +113,16 @@ impl Config {
             .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         if !IDS.iter().all(|key| cfg.order.iter().any(|id| id == key)) {
-            cfg.order = IDS.map(String::from);
+            cfg.order = default_order();
+        }
+        // Keep a four-item Order on disk so a rollback to 2.11 cannot
+        // discard the whole profile. Honour edits made by an older build.
+        if let Some(value) = cfg.other.remove("ButtonOrder")
+            && let Ok(order) = serde_json::from_value::<[String; N]>(value)
+            && IDS.iter().all(|id| order.iter().any(|key| key == id))
+            && Self::base_order(&order) == Self::base_order(&cfg.order)
+        {
+            cfg.order = order;
         }
         if cfg.accent >= COLORS.len() {
             cfg.accent = 0;
@@ -116,6 +135,8 @@ impl Config {
         cfg.sizes.validate();
         cfg.pointer_style.validate();
         cfg.panel_colors.validate();
+        cfg.dock.strength = cfg.dock.strength.clamp(1, 100);
+        cfg.dock.colors.validate();
         if cfg.compact {
             // Migrate the pre-2.9 density switch once, without scaling twice.
             if cfg.sizes == crate::sizing::Sizes::default() {
@@ -132,13 +153,23 @@ impl Config {
             .filter(|&i| i < cfg.wallpaper_files.len());
         cfg
     }
+    fn base_order(order: &[String; N]) -> Vec<&str> {
+        order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| IDS[..FAMILIES].contains(id))
+            .collect()
+    }
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join("preferences.new");
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut doc = serde_json::to_value(self)?;
+        doc["Order"] = serde_json::to_value(Self::base_order(&self.order))?;
+        doc["ButtonOrder"] = serde_json::to_value(&self.order)?;
+        fs::write(&tmp, serde_json::to_vec_pretty(&doc)?)?;
         fs::rename(tmp, dir.join("preferences.json"))
     }
-    pub fn sequence(&self) -> [usize; 4] {
+    pub fn sequence(&self) -> [usize; N] {
         std::array::from_fn(|i| IDS.iter().position(|s| *s == self.order[i]).unwrap_or(i))
     }
     pub(crate) fn spring_enabled(&self) -> bool {
@@ -231,4 +262,37 @@ pub fn toggle_auto(dir: &Path) -> std::io::Result<()> {
         }
     };
     result().map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+#[test]
+fn legacy_reader_and_independent_slots_roundtrip_the_same_profile() {
+    use crate::layout::{APPS, DATE, LANG, SOUND};
+    let path = std::env::temp_dir().join(format!(
+        "Lunokray-order-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    fs::create_dir(&path).unwrap();
+    let mut cfg = Config::default();
+    cfg.arrangement.top[DATE] = true;
+    cfg.join_by(LANG, DATE, false);
+    cfg.position_by(SOUND, APPS, false);
+    cfg.accent = 6;
+    cfg.save(&path).unwrap();
+    let file = path.join("preferences.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        doc["Order"],
+        serde_json::json!(["apps", "music", "controls", "date"])
+    );
+    let current = Config::load(&path);
+    assert_eq!(cfg.order, current.order);
+    assert_eq!(cfg.arrangement, current.arrangement);
+    doc["Order"] = serde_json::json!(["date", "apps", "controls", "music"]);
+    fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let legacy = Config::load(&path);
+    assert_eq!(legacy.sequence()[0], DATE);
+    assert_eq!(legacy.accent, 6);
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(path).unwrap();
 }

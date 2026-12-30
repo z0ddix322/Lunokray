@@ -44,6 +44,13 @@ pub const TRAY_MENU: usize = 8;
 pub const OUTPUTS: usize = 9;
 pub const GALLERY: usize = 10;
 pub const SIZES: usize = 11;
+pub const DOCK: usize = 15;
+pub const FILE_SHELF: usize = 16;
+pub const WAVE: usize = 17;
+pub const ARRANGE: usize = 18;
+pub const CLIPS: usize = 19;
+pub const ALERTS: usize = 20;
+pub const SEARCH: usize = 21;
 pub const COLORS: usize = 12;
 pub const POINTERS: usize = 13;
 pub const RETRY_POINTERS: usize = 14;
@@ -56,6 +63,7 @@ pub struct Screen {
     pub top: i32,
     pub dpi: f32,
     pub reserved: f32,
+    pub reserved_top: f32,
 }
 impl Screen {
     fn from_monitor(mon: HMONITOR) -> Option<Self> {
@@ -81,6 +89,7 @@ impl Screen {
                 top: r.top,
                 dpi,
                 reserved: ((r.bottom - info.rcWork.bottom) as f32 / dpi).clamp(0., 120.),
+                reserved_top: ((info.rcWork.top - r.top) as f32 / dpi).clamp(0., 120.),
             })
         }
     }
@@ -131,8 +140,10 @@ impl Screen {
         screens
     }
     pub fn canvas(&self) -> (i32, i32, i32, i32) {
-        let w = self.width.min((1900. * self.dpi).round() as i32);
-        let h = self.height.min((618. * self.dpi).round() as i32);
+        // Both edges and all six notification positions use the same local coordinates.
+        // Keep the device-independent desktop intact on portrait and mixed-DPI displays.
+        let w = self.width.min(8192);
+        let h = self.height.min(8192);
         (
             w,
             h,
@@ -192,7 +203,7 @@ impl Screen {
         // With no reserved strip a regular maximize may fill every pixel,
         // especially in apps drawing their own non-client frame.
         let framed = style & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0;
-        self.covers(client) && !(zoomed && framed && self.reserved < 2.)
+        self.covers(client) && !(zoomed && framed && self.reserved.max(self.reserved_top) < 2.)
     }
     // None skips a non-participant. Some(false) ends the search: a normal
     // application obscures any fullscreen window behind it on this display.
@@ -668,6 +679,7 @@ mod tests {
                 height: h,
                 dpi,
                 reserved: 48.,
+                reserved_top: 0.,
             };
             let display = RECT {
                 left: x,
@@ -695,6 +707,19 @@ mod tests {
             // when the taskbar reservation has been removed.
             let unrestricted = Screen { reserved: 0., ..s };
             assert!(!unrestricted.video_surface(display, true, classic));
+            let upper = Screen {
+                reserved_top: 48.,
+                ..unrestricted
+            };
+            assert!(upper.video_surface(display, true, classic));
+            assert!(!upper.video_surface(
+                RECT {
+                    top: y + (48. * dpi) as i32,
+                    ..display
+                },
+                true,
+                classic
+            ));
             assert!(unrestricted.video_surface(display, false, WS_POPUP.0));
             let scaled = RECT {
                 left: x + 1,
@@ -723,6 +748,7 @@ mod tests {
             height: 2160,
             dpi: 3.,
             reserved: 48.,
+            reserved_top: 0.,
         };
         let primary = RECT {
             left: -8,

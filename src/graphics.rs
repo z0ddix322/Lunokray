@@ -7,6 +7,8 @@ mod glass;
 #[cfg(test)]
 #[path = "glass/glass_colors.rs"]
 mod glass_colors;
+mod joins;
+mod liquid;
 use crate::{
     edit::{self, Editor, FieldMap},
     layout::Place,
@@ -108,7 +110,17 @@ impl Layer {
         })
     }
 }
+struct Section(HANDLE);
+impl Drop for Section {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 pub struct Surface {
+    // Surface::drop removes the bitmap before this handle is closed.
+    _section: Option<Section>,
     dc: HDC,
     old: HGDIOBJ,
     dib: HBITMAP,
@@ -118,7 +130,65 @@ pub struct Surface {
     pub dpi: f32,
 }
 impl Surface {
-    unsafe fn new(width: i32, height: i32, left: i32, top: i32, dpi: f32) -> Result<Self> {
+    // A CPU DC target copies its full offscreen bitmap into the DIB at
+    // EndDraw, even when only a small player was clipped in. Give the
+    // Windows Imaging Component and GDI two views of one *unnamed*,
+    // page-file-backed surface. Positions, DPI and colour rounding never
+    // change between partial and full draws. Small popups keep the DC path.
+    unsafe fn shared(
+        factory: &ID2D1Factory,
+        options: &D2D1_RENDER_TARGET_PROPERTIES,
+        width: i32,
+        height: i32,
+        left: i32,
+        top: i32,
+        scale: f32,
+    ) -> Result<(Self, ID2D1RenderTarget)> {
+        use windows::Win32::{
+            Graphics::Imaging::{
+                GUID_WICPixelFormat32bppPBGRA, WICCreateBitmapFromSectionEx,
+                WICSectionAccessLevelReadWrite,
+            },
+            System::Memory::{CreateFileMappingW, PAGE_READWRITE},
+        };
+        let stride = u32::try_from(width)
+            .ok()
+            .and_then(|v| v.checked_mul(4))
+            .ok_or_else(|| Error::from_hresult(E_INVALIDARG))?;
+        let size = u32::try_from(height)
+            .ok()
+            .and_then(|n| n.checked_mul(stride))
+            .filter(|&bytes| bytes > 0 && bytes <= i32::MAX as u32)
+            .ok_or_else(|| Error::from_hresult(E_INVALIDARG))?;
+        let section = Section(CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            None,
+            PAGE_READWRITE,
+            0,
+            size,
+            None,
+        )?);
+        let bitmap = WICCreateBitmapFromSectionEx(
+            width as u32,
+            height as u32,
+            &GUID_WICPixelFormat32bppPBGRA,
+            section.0,
+            stride,
+            0,
+            WICSectionAccessLevelReadWrite,
+        )?;
+        let rt = factory.CreateWicBitmapRenderTarget(&bitmap, options)?;
+        let surface = Self::new(width, height, left, top, scale, Some(section))?;
+        Ok((surface, rt))
+    }
+    unsafe fn new(
+        width: i32,
+        height: i32,
+        left: i32,
+        top: i32,
+        dpi: f32,
+        section: Option<Section>,
+    ) -> Result<Self> {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
             return Err(Error::from_thread());
@@ -136,7 +206,14 @@ impl Surface {
             ..Default::default()
         };
         let mut pixels = null_mut();
-        let dib = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut pixels, None, 0) {
+        let dib = match CreateDIBSection(
+            Some(dc),
+            &info,
+            DIB_RGB_COLORS,
+            &mut pixels,
+            section.as_ref().map(|m| m.0),
+            0,
+        ) {
             Ok(d) => d,
             Err(e) => {
                 let _ = DeleteDC(dc);
@@ -145,6 +222,7 @@ impl Surface {
         };
         let old = SelectObject(dc, dib.into());
         Ok(Self {
+            _section: section,
             dc,
             dib,
             old,
@@ -222,7 +300,10 @@ impl PixelGrid {
         let side = (r.w * self.x).min(r.h * self.y).round().clamp(1., 512.);
         let position = |v: f32, w: f32, s: f32| {
             let at = (v + self.pad + w * 0.5) * s - side * 0.5;
-            (at + 0.0001).round() / s - self.pad
+            // A button near the right edge can accumulate a few ULPs when
+            // its strip offset and monitor scale are applied. Resolve ties
+            // consistently to within half a thousandth of a physical pixel.
+            (at + 0.0005).round() / s - self.pad
         };
         (
             Rect::new(
@@ -237,12 +318,17 @@ impl PixelGrid {
     // Move continuously between two pixel-aligned endpoints. Reuse the
     // larger filtered icon throughout the zoom instead of rounding every
     // intermediate width or creating a texture for every animation frame.
-    fn zoom(self, r: Rect, (lo, hi): (f32, f32)) -> (Rect, u32) {
-        let endpoint =
-            |d: f32| self.icon(Rect::new(r.x + (r.w - d) / 2., r.y + (r.h - d) / 2., d, d));
-        let (a, _) = endpoint(lo);
-        let (b, side) = endpoint(hi);
-        let t = ((r.w - lo) / (hi - lo)).clamp(0., 1.);
+    fn zoom(self, r: Rect, zoom: IconZoom) -> (Rect, u32) {
+        let t = ((r.w - zoom.rest) / (zoom.peak - zoom.rest)).clamp(0., 1.);
+        // Reconstruct the fixed anchors before snapping. Rounding the moving
+        // centre on every frame introduces one-pixel jumps on fractional DPI.
+        let centre_x = r.x + r.w * 0.5;
+        let base_y = r.y + r.h * 0.5 + zoom.lift * t;
+        let endpoint = |d: f32, lift: f32| {
+            self.icon(Rect::new(centre_x - d * 0.5, base_y - lift - d * 0.5, d, d))
+        };
+        let (a, _) = endpoint(zoom.rest, 0.);
+        let (b, side) = endpoint(zoom.peak, zoom.lift);
         let mix = |a: f32, b: f32| a + (b - a) * t;
         (
             Rect::new(mix(a.x, b.x), mix(a.y, b.y), mix(a.w, b.w), mix(a.h, b.h)),
@@ -265,7 +351,7 @@ struct Paint {
     sequence: u64,
 }
 pub struct Renderer {
-    rt: ID2D1DCRenderTarget,
+    rt: ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     paint: Paint,
     glass: Option<glass::Glass>,
@@ -276,25 +362,37 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(width: i32, height: i32, left: i32, top: i32, scale: f32) -> Result<Self> {
         unsafe {
-            let surface = Surface::new(width, height, left, top, scale)?;
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let rt = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+            let options = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: format(),
                 dpiX: 96. * scale,
                 dpiY: 96. * scale,
                 ..Default::default()
-            })?;
-            rt.BindDC(
-                surface.dc,
-                &RECT {
-                    left: 0,
-                    top: 0,
-                    right: width,
-                    bottom: height,
-                },
-            )?;
+            };
+            let shared = if i64::from(width) * i64::from(height) >= 480_000 {
+                Surface::shared(&factory, &options, width, height, left, top, scale).ok()
+            } else {
+                None
+            };
+            let (surface, rt) = if let Some(pair) = shared {
+                pair
+            } else {
+                use windows::core::Interface;
+                let surface = Surface::new(width, height, left, top, scale, None)?;
+                let rt = factory.CreateDCRenderTarget(&options)?;
+                rt.BindDC(
+                    surface.dc,
+                    &RECT {
+                        left: 0,
+                        top: 0,
+                        right: width,
+                        bottom: height,
+                    },
+                )?;
+                (surface, rt.cast::<ID2D1RenderTarget>()?)
+            };
             rt.SetDpi(96. * scale, 96. * scale);
             let brush = rt.CreateSolidColorBrush(&color(INK), None)?;
             Ok(Self {
@@ -409,6 +507,15 @@ impl Renderer {
                 .max(((p.bottom * s).ceil() as i32 + 1).min(self.surface.size.cy));
         }
         (r.left < r.right && r.top < r.bottom).then_some(r)
+    }
+    #[cfg(test)]
+    pub(crate) fn painted_fraction(&self) -> f64 {
+        let w = self.surface.size.cx;
+        let h = self.surface.size.cy;
+        self.bound.map_or(1., |r| {
+            f64::from(r.right - r.left) * f64::from(r.bottom - r.top)
+                / (f64::from(w) * f64::from(h))
+        })
     }
     pub fn set_clip(&mut self, dirty: Option<RECT>) {
         self.bound = dirty;
@@ -539,6 +646,30 @@ impl Renderer {
         self.frame.composite(bmp, p, alpha);
         unsafe { paint_bitmap(&self.rt, bmp, p.rect(), p.r, p.alpha * alpha, false) }
     }
+    /// Import the application's off-screen test surface without a desktop capture.
+    #[cfg(test)]
+    pub(crate) fn guide_frame(&self, src: &Self) -> Result<ID2D1Bitmap> {
+        let w = src.surface.size.cx as u32;
+        let h = src.surface.size.cy as u32;
+        let pixels = src.surface.pixels();
+        assert_eq!(pixels.len(), w as usize * h as usize * 4);
+        unsafe {
+            self.rt.CreateBitmap(
+                D2D_SIZE_U {
+                    width: w,
+                    height: h,
+                },
+                Some(pixels.as_ptr().cast()),
+                w * 4,
+                &D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: format(),
+                    dpiX: 96.,
+                    dpiY: 96.,
+                },
+            )
+        }
+    }
+
     pub fn freeze(&self, where_: Place) -> Option<ID2D1Bitmap> {
         self.frame.freeze(&self.rt, where_, self.surface.dpi)
     }
@@ -1103,6 +1234,38 @@ impl Paint {
 mod icon_tests {
     use super::*;
     #[test]
+    fn far_end_of_translated_strip_keeps_a_single_pixel_anchor_at_three_hundred_percent() {
+        let grid = PixelGrid {
+            x: 3.,
+            y: 3.,
+            pad: 16.,
+        };
+        let zoom = IconZoom {
+            rest: 19.,
+            peak: 19. * 1.2,
+            lift: 1.5,
+        };
+        let mut previous = f32::INFINITY;
+        for i in 0..=48 {
+            let t = i as f32 / 48.;
+            let side = zoom.rest + (zoom.peak - zoom.rest) * t;
+            let mut r = Rect::new(
+                11.5 * 32. - side * 0.5,
+                21.5 - zoom.lift * t - side * 0.5,
+                side,
+                side,
+            );
+            r.x += 159.;
+            let (at, _) = grid.zoom(r, zoom);
+            assert!(at.x <= previous);
+            if i > 0 {
+                assert!((previous - at.x) * grid.x < 0.2);
+            }
+            previous = at.x;
+        }
+    }
+
+    #[test]
     fn endpoints_snap_once_and_each_step_moves_continuously() {
         for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
             for factor in [1., 0.87] {
@@ -1111,15 +1274,24 @@ mod icon_tests {
                     y: dpi * factor,
                     pad: 16.,
                 };
-                for (start, end) in [(26., 29.), (36., 39.75)] {
-                    let rect = |side| Rect::new(142.5 - side / 2., 21.5 - side / 2., side, side);
+                for (start, end, lift) in [(26., 29., 0.), (36., 39.75, 0.), (29., 34.8, 1.5)] {
+                    let zoom = IconZoom {
+                        rest: start,
+                        peak: end,
+                        lift,
+                    };
+                    let rect = |side, t| {
+                        Rect::new(142.5 - side / 2., 21.5 - t * lift - side / 2., side, side)
+                    };
                     let mut prior = None::<Rect>;
                     let mut key = None;
-                    for k in 0..=16 {
-                        let size = start + (end - start) * (k as f32 / 16.);
-                        let (at, pixels) = grid.zoom(rect(size), (start, end));
+                    for k in 0..=48 {
+                        let t = k as f32 / 48.;
+                        let size = start + (end - start) * t;
+                        let (at, pixels) = grid.zoom(rect(size, t), zoom);
                         assert_eq!(*key.get_or_insert(pixels), pixels);
-                        if k == 0 || k == 16 {
+                        if k == 0 || k == 48 {
+                            assert_eq!(at, grid.icon(rect(size, t)).0);
                             for (v, s) in [
                                 (at.x + grid.pad, grid.x),
                                 (at.y + grid.pad, grid.y),

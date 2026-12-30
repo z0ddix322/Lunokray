@@ -57,6 +57,7 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
             ("a:m:3", "sizes"),
             ("a:m:4", "gallery"),
             ("a:m:5", "colors"),
+            ("a:m:6", "arrange"),
         ] {
             let p = bar.shown[APPS];
             let l = bar.layers[APPS].as_ref().unwrap();

@@ -3,7 +3,7 @@
 use super::{
     App, Apps, CHIP, GRID_PAGE, Group, MAX_VISIBLE, STEP, app_token, split_label, strip_count,
 };
-use crate::ui::{Rect, Ui, WHITE};
+use crate::ui::{IconZoom, Rect, Ui, WHITE};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -87,7 +87,8 @@ impl Apps {
             self.arrangement.invalidate();
         }
         self.split_drag = None;
-        self.strip_motion = Default::default();
+        self.folders.cancel_drag();
+        self.clear_dock_motion();
         self.dock_size = next;
     }
     pub(super) fn arrangement_is_empty(&self) -> bool {
@@ -98,6 +99,7 @@ impl Apps {
             return false;
         }
         apply(ids, &mut self.groups, |g| app_token(&g.app));
+        self.folders.pack(&mut self.groups);
         self.arrangement.invalidate();
         true
     }
@@ -108,7 +110,19 @@ impl Apps {
         ((x / self.dock_size.step).round().max(0.) as usize).min(strip_count(&self.groups))
     }
     pub(crate) fn row_slot(&self, x: f32) -> usize {
-        ((x / STEP).round().max(0.) as usize).min(strip_count(&self.groups))
+        let index = (x / STEP).round().max(0.) as usize;
+        if !self.folders.any() {
+            return index.min(strip_count(&self.groups));
+        }
+        let blocks = self.folder_blocks();
+        let count = if blocks.len() > MAX_VISIBLE {
+            MAX_VISIBLE - 1
+        } else {
+            blocks.len()
+        };
+        blocks
+            .get(index.min(count))
+            .map_or(self.groups.len(), |b| b.start)
     }
     pub(crate) fn pin_dragging(&self) -> bool {
         self.drag_pin.is_some()
@@ -135,49 +149,70 @@ impl Apps {
             if hot { 0xff383343 } else { 0xff24242e },
         );
         ui.icon(6., y, 34., 44., "\u{e718}", 16., ui.accent);
-        let label = if self.drag_pin.as_ref().is_some_and(|a| self.pinned(a)) {
+        let label = if self
+            .drag_pin
+            .as_ref()
+            .and_then(|a| self.folders.owner(a))
+            .is_some()
+        {
+            crate::i18n::pick("Переместить группу", "Move group", "移动分组")
+        } else if self.drag_pin.as_ref().is_some_and(|a| self.pinned(a)) {
             "Переместить значок"
         } else {
             "Закрепить на панели"
         };
         ui.text(41., y, 167., 44., label, 13.3, WHITE, 600);
         ui.rect(201., y + 10., 1., 24., 0., 0x33ffffff);
-        // Keep the dragged icon visible in the gap, including an app dragged
-        // back from the overflow list. An external shell drag owns its image.
-        let moving = self
+        // One launcher slot per folder, even when its Dock view is expanded.
+        // Slot IDs still refer to the uncompressed list used by drop handlers.
+        let blocks = self.folder_blocks();
+        let cursor = self
             .pin_cursor
-            .zip(self.drag_pin.as_ref())
-            .map(|(slot, app)| {
-                let old = self.groups.iter().position(|g| g.app.key == app.key);
-                let length = self.groups.len() + usize::from(old.is_none());
-                let last = if length > MAX_VISIBLE {
-                    MAX_VISIBLE - 2
-                } else {
-                    length - 1
-                };
-                let slot = slot
-                    .saturating_sub(usize::from(old.is_some_and(|i| i < slot)))
-                    .min(last);
-                (slot, app, last)
-            });
-        for (i, g) in self
-            .groups
+            .map(|slot| blocks.iter().take_while(|b| b.start < slot).count());
+        let moving = cursor.zip(self.drag_pin.as_ref());
+        let old = moving.and_then(|(_, app)| {
+            blocks
+                .iter()
+                .position(|b| self.groups[b.clone()].iter().any(|g| g.app.key == app.key))
+        });
+        let length = blocks.len() + usize::from(moving.is_some() && old.is_none());
+        let visible = if length > MAX_VISIBLE {
+            MAX_VISIBLE - 1
+        } else {
+            length
+        };
+        let moving = moving.map(|(i, app)| {
+            let at = i
+                .saturating_sub(usize::from(old.is_some_and(|j| j < i)))
+                .min(visible.saturating_sub(1));
+            (at, app)
+        });
+        let tile = |ui: &mut Ui, app: &App, slot: usize, side: f32| {
+            let cx = super::GRID_PIN_X + STEP * (slot as f32 + 0.5);
+            let cy = y + 22.;
+            if let Some(id) = self.folders.owner(app) {
+                self.folder_tile(ui, id, cx, cy, side);
+            } else {
+                self.photo(ui, app, cx - side * 0.5, cy - side * 0.5, side);
+            }
+        };
+        for (i, (_, b)) in blocks
             .iter()
-            .filter(|g| moving.is_none_or(|(_, a, _)| g.app.key != a.key))
-            .take(moving.map_or_else(|| strip_count(&self.groups), |(_, _, last)| last))
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != old)
+            .take(visible.saturating_sub(usize::from(moving.is_some())))
             .enumerate()
         {
-            let offset = usize::from(moving.is_some_and(|(slot, _, _)| i >= slot));
-            let x = super::GRID_PIN_X + (i + offset) as f32 * STEP;
-            self.photo(ui, &g.app, x + 6., y + 9.5, 25.);
+            let offset = usize::from(moving.is_some_and(|(slot, _)| i >= slot));
+            tile(ui, &self.groups[b.start].app, i + offset, 25.);
         }
-        if let Some((at, app, _)) = moving {
+        if let Some((at, app)) = moving {
             let x = super::GRID_PIN_X + STEP * at as f32;
             ui.rect(x + 2., y + 4., 34., 36., 10., 0x33ffffff);
-            self.photo(ui, app, x + 4.5, y + 8., 28.);
+            tile(ui, app, at, 28.);
             Self::draw_marker(ui, x, y);
-        } else if let Some(at) = self.pin_cursor {
-            Self::draw_marker(ui, super::GRID_PIN_X + STEP * at as f32, y);
+        } else if let Some(at) = cursor {
+            Self::draw_marker(ui, super::GRID_PIN_X + STEP * at.min(visible) as f32, y);
         }
     }
     pub fn demo_catalogue(&mut self) {
@@ -308,7 +343,7 @@ enum Lane {
     Grid,
 }
 #[derive(Clone, Copy)]
-struct Slide {
+pub(super) struct Slide {
     from: f32,
     to: f32,
     since: Instant,
@@ -321,14 +356,14 @@ impl Slide {
             since: now,
         }
     }
-    fn at(&self, now: Instant) -> f32 {
+    pub(super) fn at(&self, now: Instant) -> f32 {
         let t = now.saturating_duration_since(self.since).as_secs_f32() / SNAP.as_secs_f32();
         if t >= 1. {
             return self.to;
         }
         self.to + (self.from - self.to) * (1. - t).powi(3)
     }
-    fn set(&mut self, now: Instant, dest: usize, motion: bool) {
+    pub(super) fn set(&mut self, now: Instant, dest: usize, motion: bool) {
         if !motion {
             *self = Self::still(dest, now);
             return;
@@ -441,6 +476,33 @@ impl Arrangement {
         self.slides.clear();
         self.until = None;
     }
+    pub(super) fn begin_projected(&mut self, count: usize, now: Instant) -> Vec<Slide> {
+        let slides = std::mem::take(&mut self.slides);
+        self.invalidate();
+        if slides.len() == count {
+            slides
+        } else {
+            (0..count).map(|i| Slide::still(i, now)).collect()
+        }
+    }
+    pub(super) fn moving_slots(&mut self, now: Instant) {
+        self.until = Some(now + SNAP);
+    }
+    pub(super) fn settle_projected(&mut self, starts: &[f32], now: Instant) {
+        self.slides = starts
+            .iter()
+            .enumerate()
+            .map(|(i, &from)| Slide {
+                from,
+                to: i as f32,
+                since: now,
+            })
+            .collect();
+        self.moving_slots(now);
+    }
+    pub(super) fn after_drop(&self, i: usize, now: Instant) -> Option<f32> {
+        self.slides.get(i).map(|s| s.at(now))
+    }
     pub(super) fn animating(&mut self, now: Instant) -> bool {
         if self.until.is_some_and(|end| end <= now) {
             self.until = None;
@@ -493,7 +555,8 @@ impl Apps {
             }
             // Items that only have a PID have no stable identity after restart.
             let temporary = self
-                .groups
+                .screens
+                .all_or(&self.groups)
                 .iter()
                 .filter(|g| g.app.launch.is_empty() && g.app.model.starts_with("pid-"))
                 .map(|g| app_token(&g.app))
@@ -502,6 +565,12 @@ impl Apps {
                 return false;
             }
         }
+        if lane == Lane::Dock {
+            self.screens.each_layer(|list| {
+                apply(&next.dock, list, |g| app_token(&g.app));
+                self.folders.pack(list);
+            });
+        }
         self.arrangement.saved = next;
         true
     }
@@ -509,6 +578,9 @@ impl Apps {
         let Some(i) = self.groups.iter().position(|g| g.app.key == a.key) else {
             return false;
         };
+        if self.folders.any() {
+            return self.nudge_block(i, step, false);
+        }
         let j = (i as i32 + step).clamp(0, self.groups.len() as i32 - 1) as usize;
         if i == j {
             return true;
@@ -527,12 +599,20 @@ impl Apps {
         self.drag_pin = None;
         self.pin_cursor = None;
         self.split_drag = None;
-        if id.starts_with("a:t:") && self.split_begin(id, bounds) {
+        self.folders.cancel_drag();
+        // The dragged icon has its own rendering. Let the neighbours fade
+        // down from their current sizes instead of snapping on first motion.
+        if self.dock_lens.is_some() && id.starts_with("a:t:") {
+            self.dock_pointer(None);
+            self.grid_motion = Default::default();
+        } else {
+            self.clear_zoom();
+        }
+        if id.starts_with("a:t:") && self.split_begin(id, bounds, motion) {
             return;
         }
         self.press_front = None;
         self.window_fx.cancel();
-        self.clear_zoom();
         if let Some(token) = super::suffix(id, "a:r:") {
             self.drag_pin = self
                 .results
@@ -626,7 +706,19 @@ impl Apps {
         if let Some(g) = self.arrangement.grab.as_mut() {
             let prev = (g.target, g.exchange);
             g.update(x, y, self.page, exchange);
-            if prev != (g.target, g.exchange) {
+            let changed = prev != (g.target, g.exchange);
+            let source = g.src;
+            let candidate = g.target.and_then(|dest| {
+                let px = (x - g.origin.0) / g.pitch.0;
+                let py = (y - g.origin.1) / g.pitch.1;
+                (g.lane == Lane::Dock
+                    && !g.exchange
+                    && (0.18..=0.82).contains(&py)
+                    && (px - (dest as f32 + 0.5)).abs() <= 0.265)
+                    .then_some((dest, (dest as f32 + 0.5) * self.dock_size.step))
+            });
+            self.folder_candidate(source, candidate);
+            if changed {
                 self.arrangement.retarget(Instant::now());
             }
         }
@@ -634,6 +726,12 @@ impl Apps {
     // A held icon can stay still while Ctrl changes. Keep the neighbours
     // consistent with the final drop even if there is no WM_MOUSEMOVE.
     pub fn exchange_icons(&mut self, ctrl: bool) -> bool {
+        if ctrl {
+            self.folders.cancel_drag();
+        }
+        if self.split_exchange(ctrl) {
+            return true;
+        }
         let Some(g) = self.arrangement.grab.as_mut() else {
             return false;
         };
@@ -660,6 +758,9 @@ impl Apps {
     pub fn finish_icons(&mut self, commit: bool) -> bool {
         self.drag_pin = None;
         self.pin_cursor = None;
+        if self.finish_folder_drag(commit) {
+            return true;
+        }
         if let Some(result) = self.split_finish(commit) {
             return result;
         }
@@ -724,19 +825,25 @@ impl Apps {
         let primary = frame.is_some();
         let size = self.dock_size;
         let step = size.step;
-        if ui.motion && self.arrangement.grab.is_none() && self.split_drag.is_none() {
-            self.strip_motion.update(ui, "a:t:")
-        }
-        if self.draw_separate(ui, primary) {
+        if self.draw_separate(ui, frame) {
             return;
         }
+        let n = strip_count(&self.groups);
+        let hovered = super::buttons::token(&ui.hover).and_then(|(key, _)| {
+            self.groups
+                .iter()
+                .take(n)
+                .position(|g| app_token(&g.app) == key)
+                .map(|i| (i, i as f32 * step, step))
+        });
+        self.update_dock_motion(ui, primary, hovered, self.groups.len() > MAX_VISIBLE);
+        let zoom = size.zoom(self.dock_lens.is_some());
         let now = frame.unwrap_or_else(Instant::now);
         let grab = self
             .arrangement
             .grab
             .as_ref()
             .filter(|g| primary && g.lane == Lane::Dock);
-        let n = strip_count(&self.groups);
         if let Some(g) = grab
             && let Some(dst) = g.target
         {
@@ -749,11 +856,7 @@ impl Apps {
             let x = i as f32 * step;
             // Keep the drop targets on the stationary grid even while the
             // artwork is moving. The original pressed target owns the drag.
-            if grab.is_some() {
-                ui.raw_hit(&id, x, 0., step, 44., &g.app.name);
-            } else {
-                ui.raw_button(&id, x, 0., step, 44., 10., &g.app.name);
-            }
+            ui.raw_hit(&id, x, 0., step, 44., &g.app.name);
             if grab.is_some_and(|m| m.src == i) {
                 continue;
             }
@@ -765,17 +868,13 @@ impl Apps {
             } else {
                 x
             };
-            let t = if grab.is_none() {
-                self.strip_motion.progress(ui, &id)
-            } else {
-                0.
-            };
+            let t = self.dock_progress(ui, primary, i, &id);
             let (attention, unread) = self.attention.indicators(g);
             if self.flash && attention {
                 ui.rect(x + 1.5, 3.5, step - 3., 37., 10., 0x52ff9860);
                 ui.rect(x + 9., 38., step - 18., 3., 1.5, 0xffffae71);
             }
-            self.zoom_photo(ui, &g.app, (x + step / 2., 21.5), size.zoom(), t);
+            self.zoom_photo(ui, &g.app, (x + step / 2., 21.5), zoom, t);
             if self.badges
                 && let Some(n) = unread
             {
@@ -832,6 +931,9 @@ impl Apps {
                 lifted,
             );
         }
+        if primary {
+            self.paint_folder_drag(ui, now);
+        }
         if self.groups.len() > MAX_VISIBLE {
             size.more(ui, n as f32 * step);
         }
@@ -884,7 +986,17 @@ impl Apps {
                 ui.raw_button(&id, x + 2., y + 2., stride - 4., 78., 12., &name);
             }
             let t = self.grid_motion.progress(ui, &id);
-            self.zoom_photo(ui, a, (x + stride / 2., y + 25.), (36., 39.75), t);
+            self.zoom_photo(
+                ui,
+                a,
+                (x + stride / 2., y + 25.),
+                IconZoom {
+                    rest: 36.,
+                    peak: 39.75,
+                    lift: 0.,
+                },
+                t,
+            );
             if self.pinned(a) {
                 ui.rect(x + stride * 0.5 + 27.0, y + 11.0, 5.0, 5.0, 2.5, ui.accent);
             }

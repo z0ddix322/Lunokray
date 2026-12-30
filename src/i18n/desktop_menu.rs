@@ -27,6 +27,7 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
         "Удалить" => ("Delete", "删除"),
         "Открыть" => ("Open", "打开"),
         "Открыть с помощью" => ("Open with", "打开方式"),
+        "На полку" => ("Add to shelf", "添加到暂存架"),
         "Свойства" => ("Properties", "属性"),
         "Отмена" => ("Cancel", "取消"),
         "Удалить выбранное?" => ("Delete selection?", "删除所选项目？"),

@@ -1,4 +1,4 @@
-//! Adjust the visible bottom edge of maximized windows once per work-area
+//! Adjust the visible top and bottom of maximized windows once per work-area
 //! change. DWM reports the visible frame, GetWindowRect includes resize
 //! margins. Preserve those margins and the saved normal placement.
 use super::*;
@@ -14,30 +14,65 @@ fn framed(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> bool {
         && ex.0 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT).0 == 0
 }
 
-fn matches_rails(frame: RECT, work: RECT) -> bool {
+fn spans(frame: RECT, work: RECT) -> bool {
     frame.left.abs_diff(work.left) <= 4
         && frame.right.abs_diff(work.right) <= 4
-        && frame.top.abs_diff(work.top) <= 4
         && frame.right > frame.left
         && frame.bottom > frame.top
 }
 
-fn resize(old: RECT, new: RECT, frame: RECT, outer: RECT) -> Option<(i32, i32)> {
+fn matches_rails(frame: RECT, work: RECT) -> bool {
+    frame.top.abs_diff(work.top) <= 4 && frame.bottom.abs_diff(work.bottom) <= 1
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Placement {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+fn resize(old: RECT, new: RECT, frame: RECT, outer: RECT) -> Option<Placement> {
     if old.left != new.left
         || old.right != new.right
-        || old.top != new.top
-        || old.bottom == new.bottom
+        || old == new
         || new.bottom <= new.top
-        || !matches_rails(frame, old)
-        || frame.bottom.abs_diff(old.bottom) > 1
-        || frame.bottom == new.bottom
+        || old.bottom <= old.top
+        || !spans(frame, old)
+        || (frame.top.abs_diff(old.top) > 4 && frame.top.abs_diff(new.top) > 4)
+        || (frame.bottom.abs_diff(old.bottom) > 1 && frame.bottom.abs_diff(new.bottom) > 1)
+        || outer.bottom.checked_sub(outer.top)? <= 0
     {
         return None;
     }
+    // A window can have adjusted one edge itself already. Compute from its
+    // current visible bounds, preserving its own asymmetric resize margins.
+    let top = if old.top == new.top {
+        0
+    } else {
+        new.top.checked_sub(frame.top)?
+    };
+    let bottom = if old.bottom == new.bottom {
+        0
+    } else {
+        new.bottom.checked_sub(frame.bottom)?
+    };
+    if (top == 0 && bottom == 0)
+        || top.unsigned_abs() > MAX_PX as u32
+        || bottom.unsigned_abs() > MAX_PX as u32
+    {
+        return None;
+    }
+    let y = outer.top.checked_add(top)?;
     let width = outer.right.checked_sub(outer.left)?;
-    let delta = new.bottom.checked_sub(frame.bottom)?;
-    let height = outer.bottom.checked_sub(outer.top)?.checked_add(delta)?;
-    (width > 0 && height > 0 && delta.unsigned_abs() <= MAX_PX as u32).then_some((width, height))
+    let height = outer.bottom.checked_add(bottom)?.checked_sub(y)?;
+    (width > 0 && height > 0).then_some(Placement {
+        x: outer.left,
+        y,
+        width,
+        height,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -116,28 +151,29 @@ pub(super) fn reflow(old: Area, new: Area) {
         if unsafe { GetWindowRect(h, &mut outer) }.is_err() {
             continue;
         }
-        let Some((w, height)) = resize(old.work, new.work, frame, outer) else {
+        let Some(next) = resize(old.work, new.work, frame, outer) else {
             continue;
         };
         if Area::read(mon) != Some(new) {
             break;
         }
-        if window.visible_frame(mon) != Some(frame) {
+        let mut current = RECT::default();
+        if window.visible_frame(mon) != Some(frame)
+            || unsafe { GetWindowRect(h, &mut current) }.is_err()
+            || current != outer
+        {
             continue;
         }
-        // Post only a size change. Never activate, reorder, restore or wait
-        // synchronously on the message queue of a different application.
-        let _ = unsafe {
-            SetWindowPos(
-                h,
-                None,
-                0,
-                0,
-                w,
-                height,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
-            )
-        };
+        // Keep normal placement, focus and Z order. The top rail needs a
+        // move, possibly without any size change when switching edges.
+        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        if next.y == outer.top {
+            flags |= SWP_NOMOVE;
+        }
+        if next.height == outer.bottom - outer.top {
+            flags |= SWP_NOSIZE;
+        }
+        let _ = unsafe { SetWindowPos(h, None, next.x, next.y, next.width, next.height, flags) };
     }
 }
 
@@ -150,10 +186,10 @@ pub(crate) fn report(host: HWND) -> (usize, usize) {
     let mut counts = (0, 0);
     for window in candidates() {
         if let Some(frame) = window.visible_frame(mon)
-            && matches_rails(frame, area.work)
+            && spans(frame, area.work)
         {
             counts.0 += 1;
-            counts.1 += usize::from(frame.bottom.abs_diff(area.work.bottom) <= 1);
+            counts.1 += usize::from(matches_rails(frame, area.work));
         }
     }
     counts
@@ -211,9 +247,10 @@ mod tests {
                     bottom: screen.bottom - reserve * dpi,
                     ..screen
                 };
-                let (w, h) = resize(work, next, work, outer).unwrap();
-                assert_eq!(w, original.right - original.left);
-                outer.bottom = outer.top + h;
+                let fit = resize(work, next, work, outer).unwrap();
+                assert_eq!((fit.x, fit.y), (outer.left, outer.top));
+                assert_eq!(fit.width, original.right - original.left);
+                outer.bottom = outer.top + fit.height;
                 assert_eq!(outer.bottom, next.bottom + border);
                 assert!(resize(work, next, next, outer).is_none());
                 work = next;
@@ -263,5 +300,81 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn move_and_resize_preserves_asymmetric_dwm_margins_and_never_drifts() {
+        for (x, y, dpi) in [(0, 0, 1), (-3840, -2160, 3), (1920, -80, 2)] {
+            let at = |bottom, top| RECT {
+                left: x + 24,
+                right: x + 1280 * dpi - 18,
+                top: y + top * dpi,
+                bottom: y + (720 - bottom) * dpi,
+            };
+            let border = |r: RECT| RECT {
+                left: r.left - 7 * dpi,
+                top: r.top - 4 * dpi,
+                right: r.right + 9 * dpi,
+                bottom: r.bottom + 11 * dpi,
+            };
+            let mut work = at(48, 0);
+            let mut outer = border(work);
+            let original = outer;
+            for (bottom, top) in [(66, 0), (0, 66), (55, 66), (55, 50), (0, 0), (48, 0)] {
+                let next = at(bottom, top);
+                let fitted = resize(work, next, work, outer).unwrap();
+                outer = RECT {
+                    left: fitted.x,
+                    top: fitted.y,
+                    right: fitted.x + fitted.width,
+                    bottom: fitted.y + fitted.height,
+                };
+                assert_eq!(outer, border(next));
+                assert!(!matches_rails(work, next));
+                assert!(matches_rails(next, next));
+                assert!(resize(work, next, next, outer).is_none());
+                work = next;
+            }
+            assert_eq!(outer, original);
+        }
+    }
+
+    #[test]
+    fn accommodate_one_already_reflowed_edge_and_skip_unrelated_coordinates() {
+        let old = RECT {
+            left: 1920,
+            top: -1080,
+            right: 3840,
+            bottom: -48,
+        };
+        let next = RECT {
+            top: -1020,
+            bottom: -66,
+            ..old
+        };
+        for frame in [
+            RECT {
+                top: next.top,
+                ..old
+            },
+            RECT {
+                bottom: next.bottom,
+                ..old
+            },
+        ] {
+            let fitted = resize(old, next, frame, frame).unwrap();
+            assert_eq!(fitted.y, next.top);
+            assert_eq!(fitted.y + fitted.height, next.bottom);
+        }
+        let other = RECT { top: -1032, ..old };
+        assert!(resize(old, next, other, other).is_none());
+        let invalid = RECT {
+            top: i32::MIN,
+            bottom: 1,
+            ..old
+        };
+        assert!(resize(old, next, old, invalid).is_none());
+        let huge = RECT { top: -200, ..old };
+        assert!(resize(old, huge, old, old).is_none());
     }
 }

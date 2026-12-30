@@ -49,6 +49,19 @@ fn pin_rerank_preserves_enter_and_pending_click() {
     apps.rebuild(true);
     assert_eq!(apps.selected, 0);
     expect_launch_b(apps.key(13, false, false));
+    // The pending press still points at B, so the launch guard must absorb it.
+    assert!(matches!(
+        apps.event(&Event {
+            id: press.clone(),
+            x: 0.,
+            y: 0.,
+            kind: Kind::Click
+        })
+        .as_slice(),
+        [Cmd::Close]
+    ));
+    // An OS failure clears the guard, and the same stable result retries B.
+    apps.launch_failed(r"Q:\Synthetic\B.exe");
     expect_launch_b(apps.event(&Event {
         id: press,
         x: 0.,

@@ -17,10 +17,16 @@ impl Apps {
             .map(|g| g.app.clone())
     }
     pub(crate) fn shift_dock_key(&mut self, id: &str, step: i32) -> bool {
+        if let Some(folder) = super::folders::id(id) {
+            return self.nudge_folder(folder, step);
+        }
         self.task_app(id)
             .is_some_and(|app| self.nudge_icon(&app, step))
     }
     pub(crate) fn dock_command(&mut self, id: &str, action: SlotAction) -> Vec<Cmd> {
+        if let Some(folder) = super::folders::id(id) {
+            return self.folder_key(folder, action);
+        }
         let Some(app) = self.task_app(id) else {
             return vec![];
         };
@@ -51,7 +57,7 @@ impl Apps {
                 if let Some(window) = self.group(&app).and_then(|g| g.windows.first()) {
                     self.activate(window, false)
                 } else {
-                    self.launch(&app.launch)
+                    self.launch_once(&app, true)
                 }
             }
             SlotAction::Open => self.group_click(&app),

@@ -1,10 +1,13 @@
 //! The visible and overflow notification buttons belong to Explorer. Build an
 //! independent menu. Never unhide the system taskbar to handle a click.
 mod grid;
+mod hidden;
 mod input;
 mod order;
-use crate::{bar::Async, shell, tray_art, ui::*};
+mod view;
+use crate::{bar::Async, i18n::pick, shell, tray_art, ui::*};
 use std::{
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -24,11 +27,24 @@ pub struct Item {
     pub name: String,
     pub icon: Option<Image>,
     token: Option<u64>,
+    live_unique: bool,
 }
 struct Element {
     node: IUIAutomationElement,
     key: u64,
     name: String,
+    host: (isize, u32),
+}
+impl Element {
+    fn alive(&self) -> bool {
+        unsafe {
+            self.node.CurrentIsEnabled().is_ok_and(|v| v.as_bool())
+                && self
+                    .node
+                    .CurrentName()
+                    .is_ok_and(|s| compatible(&self.name, &label(&s.to_string())))
+        }
+    }
 }
 fn label(text: &str) -> String {
     // Keep an app's first line separate from changing status text. The tile
@@ -49,6 +65,9 @@ fn enumerate(api: &IUIAutomation) -> Option<Vec<Element>> {
     unsafe {
         let taskbar = shell::tray()?;
         let owner = shell::pid(taskbar);
+        if owner == 0 {
+            return None;
+        }
         let overflow = FindWindowW(w!("TopLevelWindowForOverflowXamlIsland"), None)
             .ok()
             .filter(|w| shell::pid(*w) == owner);
@@ -93,40 +112,112 @@ fn enumerate(api: &IUIAutomation) -> Option<Vec<Element>> {
                     node,
                     key: hash.finish(),
                     name,
+                    host: (host.0 as isize, owner),
                 });
             }
         }
         Some(entries)
     }
 }
-fn apply(api: &IUIAutomation, active: &[Element], key: u64, menu: bool) -> bool {
-    let Some(known) = active.iter().find(|e| e.key == key) else {
-        return false;
-    };
-    let Some(fresh) = enumerate(api) else {
-        return false;
-    };
-    let Some(target) = fresh.iter().find(|e| e.key == key && e.name == known.name) else {
-        return false;
-    };
+fn title(text: &str) -> &str {
+    text.split(['·', '|']).next().unwrap_or_default().trim()
+}
+
+// A progress suffix can change between pressing and releasing the button.
+// Only drop a final, separate 0…100% number. Instance names stay distinct.
+fn progress_head(text: &str) -> Option<&str> {
+    let (head, value) = text.strip_suffix('%')?.trim_end().rsplit_once(' ')?;
+    (!head.is_empty()
+        && value.bytes().all(|c| c.is_ascii_digit())
+        && value.parse::<u8>().is_ok_and(|n| n <= 100))
+    .then_some(head)
+}
+
+fn compatible(a: &str, b: &str) -> bool {
+    let (first, second) = (title(a), title(b));
+    a == b
+        || (!first.is_empty() && first == second)
+        || progress_head(first).is_some_and(|head| progress_head(second) == Some(head))
+}
+
+fn same_object(api: &IUIAutomation, a: &Element, b: &Element) -> Option<bool> {
+    if a.host != b.host {
+        return Some(false);
+    }
     unsafe {
-        if !api
-            .CompareElements(&known.node, &target.node)
-            .is_ok_and(|v| v.as_bool())
-        {
-            return false;
+        api.CompareElements(&a.node, &b.node)
+            .ok()
+            .map(|value| value.as_bool())
+    }
+}
+
+// A changing status line or a move between slots must not retarget a click.
+// The name only narrows the search. UI Automation confirms the exact object.
+fn same_node<'a>(
+    api: &IUIAutomation,
+    known: &Element,
+    entries: &'a [Element],
+) -> Option<&'a Element> {
+    let mut found = None;
+    for row in entries {
+        if compatible(&known.name, &row.name) && same_object(api, known, row)? {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(row);
         }
+    }
+    found
+}
+
+fn bind_keys(api: &IUIAutomation, old: &[Element], rows: &mut [Element], serial: &mut u64) {
+    // The UI can still be displaying an earlier snapshot while a refresh is
+    // queued. Never recycle its hit target for another button in the same slot.
+    let mut used = HashSet::new();
+    for row in rows {
+        row.key = match same_node(api, row, old) {
+            Some(previous) if used.insert(previous.key) => previous.key,
+            _ => {
+                *serial += 1;
+                *serial
+            }
+        };
+    }
+}
+
+fn apply(
+    api: &IUIAutomation,
+    active: &[Element],
+    key: u64,
+    menu: bool,
+) -> Result<(), &'static str> {
+    let changed = crate::i18n::tr("Значок изменился. Обновите список.");
+    let known = active
+        .iter()
+        .find(|e| e.key == key && e.alive())
+        .ok_or(changed)?;
+    let fresh = enumerate(api).ok_or(changed)?;
+    let target = same_node(api, known, &fresh).ok_or(changed)?;
+    unsafe {
         if menu {
             target
                 .node
                 .cast::<IUIAutomationElement3>()
                 .and_then(|e| e.ShowContextMenu())
-                .is_ok()
+                .map_err(|_| {
+                    pick(
+                        "Меню приложения недоступно",
+                        "This app’s menu is unavailable",
+                        "此应用的菜单不可用",
+                    )
+                })
         } else if let Ok(invoke) = target
             .node
             .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
         {
-            invoke.Invoke().is_ok()
+            invoke
+                .Invoke()
+                .map_err(|_| crate::i18n::tr("Значок трея больше недоступен"))
         } else {
             // Choose one available action. A failed Invoke may already have
             // reached the owner, so never follow it with another attempt.
@@ -136,7 +227,7 @@ fn apply(api: &IUIAutomation, active: &[Element], key: u64, menu: bool) -> bool 
                     UIA_LegacyIAccessiblePatternId,
                 )
                 .and_then(|p| p.DoDefaultAction())
-                .is_ok()
+                .map_err(|_| crate::i18n::tr("Значок трея больше недоступен"))
         }
     }
 }
@@ -147,12 +238,14 @@ enum Request {
         keep_open: bool,
     },
     Refresh,
+    Suspend(HashSet<u64>),
+    Resume(Sender<Vec<Item>>),
 }
 struct Connection {
     tx: Sender<Request>,
     rx: Receiver<Vec<Item>>,
 }
-fn collect_items(entries: &[Element]) -> Vec<Item> {
+fn collect_items(api: &IUIAutomation, entries: &[Element]) -> Vec<Item> {
     let names = entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
     entries
         .iter()
@@ -162,30 +255,42 @@ fn collect_items(entries: &[Element]) -> Vec<Item> {
             name: row.name.clone(),
             icon: art.icon,
             token: art.token,
+            live_unique: same_node(api, row, entries).is_some(),
         })
         .collect()
 }
 fn run(
     api: &IUIAutomation,
     clicks: Receiver<Request>,
-    updates: Sender<Vec<Item>>,
+    mut updates: Sender<Vec<Item>>,
     done: Sender<Async>,
 ) {
     let mut existing = Vec::<Element>::new();
+    let mut fingerprint = Vec::new();
+    let mut serial = 0;
     let mut first = true;
     loop {
-        let entries = enumerate(api).unwrap_or_default();
+        let mut entries = enumerate(api).unwrap_or_default();
         if first
             || !entries
                 .iter()
-                .map(|e| e.key)
-                .eq(existing.iter().map(|e| e.key))
+                .map(|row| row.key)
+                .eq(fingerprint.iter().copied())
+            || entries
+                .iter()
+                .zip(&existing)
+                .any(|(a, b)| same_object(api, a, b) != Some(true))
         {
-            let rows = collect_items(&entries);
+            fingerprint = entries.iter().map(|row| row.key).collect();
+            if first {
+                existing.retain(Element::alive);
+            }
+            bind_keys(api, &existing, &mut entries, &mut serial);
+            let rows = collect_items(api, &entries);
             // The caller can close the menu immediately after queueing an
             // action. Always collect a queued click, even during a refresh.
             let _ = updates.send(rows);
-            existing = entries;
+            existing = std::mem::take(&mut entries);
             first = false;
         }
         match clicks.recv_timeout(Duration::from_millis(2200)) {
@@ -201,6 +306,18 @@ fn run(
                 }
             }
             Ok(Request::Refresh) => first = true,
+            Ok(Request::Suspend(keys)) => {
+                // Keep only the live UIA objects for session-only hides, on
+                // their owning COM thread. No polling while the tray is closed.
+                drop(entries);
+                existing.retain(|row| keys.contains(&row.key));
+                let Ok(Request::Resume(next)) = clicks.recv() else {
+                    break;
+                };
+                updates = next;
+                first = true;
+            }
+            Ok(Request::Resume(_)) => break,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -209,10 +326,15 @@ fn run(
 #[derive(Default)]
 pub struct Tray {
     session: Option<Connection>,
+    suspended: Option<Sender<Request>>,
+    temporary: HashSet<u64>,
     pub items: Vec<Item>,
     pub page: usize,
     ready: bool,
     order: order::Order,
+    snapshot: Vec<Item>,
+    hidden: hidden::Hidden,
+    managing: bool,
     selected: Option<usize>,
     drag: Option<grid::Drag>,
     tap: Option<input::Tap>,
@@ -220,7 +342,27 @@ pub struct Tray {
 }
 impl Tray {
     pub fn close(&mut self) {
-        *self = Self::default();
+        let suspended = match self.session.take() {
+            Some(c)
+                if !self.temporary.is_empty()
+                    && c.tx.send(Request::Suspend(self.temporary.clone())).is_ok() =>
+            {
+                Some(c.tx)
+            }
+            Some(_) => None,
+            None => self.suspended.take(),
+        };
+        let temporary = if suspended.is_some() {
+            std::mem::take(&mut self.temporary)
+        } else {
+            HashSet::new()
+        };
+        *self = Self {
+            suspended,
+            temporary,
+            hidden: std::mem::take(&mut self.hidden),
+            ..Default::default()
+        };
     }
     pub fn refresh(&self) {
         if let Some(c) = &self.session {
@@ -229,7 +371,12 @@ impl Tray {
     }
     pub fn open(&mut self, done: Sender<Async>) {
         self.close();
-        self.order = order::Order::open(&crate::config::Config::path());
+        let dir = crate::config::Config::path();
+        self.order = order::Order::open(&dir);
+        self.hidden = hidden::Hidden::open(&dir);
+        if self.resume() {
+            return;
+        }
         let (tx, clicks) = mpsc::channel();
         let (updates, rx) = mpsc::channel();
         self.session = Some(Connection { tx, rx });
@@ -251,24 +398,27 @@ impl Tray {
                 CoUninitialize();
             });
     }
+    fn resume(&mut self) -> bool {
+        if let Some(tx) = self.suspended.take() {
+            let (updates, rx) = mpsc::channel();
+            if tx.send(Request::Resume(updates)).is_ok() {
+                self.session = Some(Connection { tx, rx });
+                return true;
+            }
+        }
+        // A new worker starts its hit IDs from scratch.
+        self.temporary.clear();
+        false
+    }
     fn replace(&mut self, mut rows: Vec<Item>) {
         self.order.apply(&mut rows);
-        if let Some(selected) = self.selected {
-            self.selected = match self.items.get(selected) {
-                None => Some(0), // Win+B can arrive before Explorer has replied.
-                Some(old) => rows.iter().position(|row| match old.token {
-                    Some(id) => row.token == Some(id),
-                    None => row.token.is_none() && row.key == old.key,
-                }),
-            };
-        }
-        self.items = rows;
+        self.temporary.retain(|key| {
+            rows.iter()
+                .any(|row| row.key == *key && row.live_unique && row.token.is_none())
+        });
+        self.snapshot = rows;
+        self.project();
         self.ready = true;
-        self.page = self
-            .selected
-            .map(|i| i / PER_PAGE)
-            .unwrap_or(self.page)
-            .min(self.items.len().saturating_sub(1) / PER_PAGE);
     }
     pub fn focus_first(&mut self) {
         self.tap = None;
@@ -306,7 +456,7 @@ impl Tray {
                 c.tx.send(Request::Action {
                     key,
                     menu,
-                    keep_open,
+                    keep_open: keep_open || !self.temporary.is_empty(),
                 })
                 .is_ok()
             })
@@ -322,9 +472,8 @@ impl Tray {
         }
     }
     pub fn demo(&mut self) {
-        self.close();
-        self.ready = true;
-        self.items = [
+        *self = Self::default();
+        let rows = [
             "Облако",
             "Заметки",
             "Мышь",
@@ -341,8 +490,10 @@ impl Tray {
             name: crate::i18n::tr(s).into(),
             icon: None,
             token: Some(i as u64),
+            live_unique: false,
         })
         .collect();
+        self.replace(rows);
     }
     fn glyph(ui: &mut Ui, item: &Item, x: f32, y: f32) {
         if let Some(icon) = &item.icon {
@@ -364,31 +515,12 @@ impl Tray {
 
     pub fn draw(&self, ui: &mut Ui) {
         let w = ui.width;
-        ui.text(2., 0., w - 82., 34., "Значки в трее", 19., WHITE, 600);
-        for (x, id, g, desc) in [
-            (w - 72., "tray:refresh", "\u{e72c}", "Обновить"),
-            (w - 34., "s:close", "\u{e8bb}", "Закрыть"),
-        ] {
-            ui.button(id, x, 0., 34., 34., 10., desc);
-            ui.icon(x, 0., 34., 34., g, 15., GREY);
-        }
+        view::header(self, ui);
         if self.items.is_empty() {
-            ui.rect(0., 46., w, 135., 17., CARD);
-            ui.icon(0., 68., w, 36., "\u{e74c}", 24., ui.accent);
-            ui.center(
-                8.,
-                112.,
-                w - 16.,
-                28.,
-                if self.ready {
-                    "Нет доступных значков"
-                } else {
-                    "Проверяем значки…"
-                },
-                14.,
-                WHITE,
-                500,
-            );
+            view::empty(self, ui);
+            if self.managing && self.hidden_count() > 0 {
+                view::management_footer(self, ui, w - 4., None);
+            }
         } else {
             let mut active = self.selected.and_then(|i| self.items.get(i));
             for (i, physical) in self
@@ -399,10 +531,12 @@ impl Tray {
                 .enumerate()
             {
                 let slot = i + self.page * PER_PAGE;
-                let Rect { x, y, w: side, h } = grid::cell(w, slot);
+                let tile = grid::cell(w, slot);
+                let Rect { x, y, w: side, h } = tile;
                 let id = format!("tray:item:{}", physical.key);
                 let hovered = ui.hover == id && self.drag.is_none();
                 let selected = self.selected == Some(slot);
+                let hidden = self.managing && self.is_hidden(physical);
                 if hovered {
                     active = Some(physical)
                 }
@@ -413,13 +547,17 @@ impl Tray {
                     h,
                     14.,
                     if hovered || selected {
-                        0xff2e293b
+                        (ui.accent & 0x00ff_ffff) | 0x3000_0000
+                    } else if hidden {
+                        0x55000000
                     } else {
                         CARD
                     },
                 );
                 if self.drag.is_some() {
                     ui.hit(&id, x, y, side, h, "");
+                } else if self.managing {
+                    ui.button(&id, x, y, side, h, 14., view::tip(physical, hidden));
                 } else {
                     ui.button(&id, x, y, side, h, 14., "");
                 }
@@ -431,18 +569,17 @@ impl Tray {
                     continue;
                 };
                 Self::glyph(ui, item, x + side * 0.5 - 12., y + 9.);
-                let s = item
-                    .name
-                    .split(['\n', '·', '|'])
-                    .next()
-                    .unwrap_or(&item.name)
-                    .trim();
+                if self.managing {
+                    view::mark(ui, tile, item, hidden);
+                }
+                let s = title(&item.name);
                 let short = if s.chars().count() > 10 {
                     format!("{}…", s.chars().take(8).collect::<String>())
                 } else {
                     s.to_owned()
                 };
-                ui.raw_center(x + 3., y + 36., side - 6., 21., &short, 10.8, WHITE, 500);
+                let ink = if hidden { GREY } else { WHITE };
+                ui.raw_center(x + 3., y + 36., side - 6., 21., &short, 10.8, ink, 500);
             }
             if let Some(drag) = &self.drag
                 && drag.movable
@@ -476,6 +613,10 @@ impl Tray {
                     500,
                 );
                 right = w - 90.;
+            }
+            if self.managing {
+                view::management_footer(self, ui, right, active);
+                return;
             }
             ui.raw_text(
                 3.,
@@ -533,6 +674,18 @@ mod tests {
         std::mem::take(&mut *EVENTS.lock().unwrap())
     }
     #[test]
+    fn status_updates_do_not_collapse_unrelated_instance_names() {
+        assert!(compatible("Aurora · paused", "Aurora · active"));
+        assert!(compatible("Cloud — 7%", "Cloud — 84 %"));
+        assert!(compatible("云盘 12%", "云盘 100%"));
+        assert!(!compatible("Cloud A — 7%", "Cloud B — 8%"));
+        assert!(!compatible("Account 1", "Account 2"));
+        assert!(!compatible("Cloud 7%", "Cloud 377%"));
+        assert!(!compatible("Cloud", "My Cloud"));
+        assert!(!compatible("Cloud 12%", "Cloud status"));
+    }
+
+    #[test]
     fn focus_waits_for_the_first_snapshot_and_tracks_the_same_icon_only() {
         assert_eq!(
             label("  Север \t Про \r\n\r\nГотово   25%  "),
@@ -542,6 +695,7 @@ mod tests {
         let entry = |key, token| Item {
             key,
             token: Some(token),
+            live_unique: false,
             name: "Тест".into(),
             icon: None,
         };
@@ -664,7 +818,7 @@ mod tests {
                     panic!("Temporary tray icon not present")
                 }
             };
-            let mut items = collect_items(&rows);
+            let mut items = collect_items(&api, &rows);
             order::Order::default().apply(&mut items);
             println!(
                 "tray capacity={} stable={}",
@@ -673,7 +827,7 @@ mod tests {
             );
             let mut ok = true;
             for menu in [false, true] {
-                let result = apply(&api, &rows, key, menu);
+                let result = apply(&api, &rows, key, menu).is_ok();
                 let messages = receive(680);
                 let delivered = messages.iter().any(|m| {
                     if menu {

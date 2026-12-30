@@ -87,45 +87,121 @@ impl Status {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InputTarget {
+    window: HWND,
+    thread: u32,
+    process: u32,
+}
+
+impl InputTarget {
+    fn for_window(window: HWND) -> Option<Self> {
+        if window.is_invalid() || !unsafe { IsWindow(Some(window)) }.as_bool() {
+            return None;
+        }
+        let mut process = 0;
+        let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+        (thread != 0 && process != 0 && process != std::process::id()).then_some(Self {
+            window,
+            thread,
+            process,
+        })
+    }
+
+    fn active(previous: HWND) -> Option<Self> {
+        // A popup can own the foreground while the user is changing layouts.
+        // Follow a real editor's focus when possible, never a stale HWND or a
+        // keyboard window belonging to another application.
+        let foreground = unsafe { GetForegroundWindow() };
+        let root = Self::for_window(foreground).or_else(|| Self::for_window(previous))?;
+        if unsafe { IsIconic(root.window).as_bool() || !IsWindowVisible(root.window).as_bool() } {
+            return None;
+        }
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetGUIThreadInfo(root.thread, &mut info) }.is_ok()
+            && let Some(focus) = Self::for_window(info.hwndFocus)
+            && focus.process == root.process
+            && unsafe { GetAncestor(focus.window, GA_ROOT) } == root.window
+        {
+            return Some(focus);
+        }
+        Some(root)
+    }
+}
+
+fn input_label(locale: &str) -> String {
+    let tag = locale.split(['-', '_']).next().unwrap_or_default();
+    if (2..=3).contains(&tag.len())
+        && tag.bytes().all(|c| c.is_ascii_alphabetic())
+        && !tag.eq_ignore_ascii_case("und")
+    {
+        tag.to_ascii_uppercase()
+    } else {
+        "—".into()
+    }
+}
+
 pub fn locale(h: HWND) -> String {
     unsafe {
-        let t = GetWindowThreadProcessId(h, None);
+        // Thread zero is only the read-only fallback for an empty desktop.
+        let t = InputTarget::active(h).map_or(0, |target| target.thread);
         let lang = GetKeyboardLayout(t).0 as u32 & 0xffff;
         let mut buffer = [0; 90];
         let n = LCIDToLocaleName(lang, Some(&mut buffer), 0);
-        if n < 3 {
-            "АБ".to_string()
+        if lang == 0 || n < 3 {
+            "—".to_owned()
         } else {
-            String::from_utf16_lossy(&buffer[..2]).to_uppercase()
+            input_label(&String::from_utf16_lossy(&buffer[..n as usize - 1]))
         }
     }
 }
-pub fn switch_language(h: HWND) {
+
+fn next_layout(layouts: &[HKL], current: HKL) -> Option<HKL> {
+    let start = layouts
+        .iter()
+        .position(|k| *k == current)
+        .map_or(0, |i| i + 1);
+    layouts[start..]
+        .iter()
+        .chain(&layouts[..start])
+        .copied()
+        .find(|key| *key != current && *key != HKL::default())
+}
+
+pub fn switch_language(h: HWND) -> bool {
+    let Some(target) = InputTarget::active(h) else {
+        return false;
+    };
     unsafe {
-        let t = GetWindowThreadProcessId(h, None);
-        let current = GetKeyboardLayout(t);
+        let current = GetKeyboardLayout(target.thread);
         let count = GetKeyboardLayoutList(None);
-        if count < 2 {
-            launch("ms-settings:regionlanguage", "");
-            return;
+        if count <= 0 || current == HKL::default() {
+            return false;
+        }
+        if count == 1 {
+            return launch("ms-settings:regionlanguage", "");
         }
         let mut all = vec![HKL::default(); count as usize];
         let actual = GetKeyboardLayoutList(Some(&mut all));
-        if actual <= 0 {
-            return;
+        if actual <= 0 || actual > count {
+            return false;
         }
-        let next =
-            all[(all.iter().position(|k| k == &current).unwrap_or_default() + 1) % actual as usize];
-        if PostMessageW(
-            Some(h),
+        let Some(next) = next_layout(&all[..actual as usize], current) else {
+            return false;
+        };
+        if InputTarget::active(h) != Some(target) || GetKeyboardLayout(target.thread) != current {
+            return false;
+        }
+        PostMessageW(
+            Some(target.window),
             WM_INPUTLANGCHANGEREQUEST,
             WPARAM(0),
             LPARAM(next.0 as _),
         )
-        .is_err()
-        {
-            launch("ms-settings:typing", "");
-        }
+        .is_ok()
     }
 }
 pub fn launch(target: &str, args: &str) -> bool {
@@ -293,4 +369,43 @@ pub fn choose_async(pip: bool) {
         }
         CoUninitialize();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_codes_keep_three_letter_tags_and_do_not_show_a_false_layout() {
+        for (locale, expected) in [
+            ("ru-RU", "RU"),
+            ("en_US", "EN"),
+            ("zh-Hans-CN", "ZH"),
+            ("sr-Latn-RS", "SR"),
+            ("fil-PH", "FIL"),
+            ("haw-US", "HAW"),
+            ("kok-IN", "KOK"),
+            ("", "—"),
+            ("und", "—"),
+            ("x-custom", "—"),
+            ("471", "—"),
+        ] {
+            assert_eq!(input_label(locale), expected);
+        }
+    }
+
+    #[test]
+    fn cycle_wraps_skips_duplicates_and_uses_first_layout_when_current_disappears() {
+        // Synthetic handles stay entirely in the pure selection helper.
+        let ru = HKL(0x0419usize as _);
+        let en = HKL(0x0409usize as _);
+        let zh = HKL(0x0804usize as _);
+        let none = HKL::default();
+        assert_eq!(next_layout(&[ru, en, zh], ru), Some(en));
+        assert_eq!(next_layout(&[ru, en, zh], zh), Some(ru));
+        assert_eq!(next_layout(&[ru, en], zh), Some(ru));
+        assert_eq!(next_layout(&[ru, ru, none, zh], ru), Some(zh));
+        assert_eq!(next_layout(&[ru, none], ru), None);
+        assert_eq!(next_layout(&[], zh), None);
+    }
 }

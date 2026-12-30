@@ -29,3 +29,9 @@ workspaces.json
 workspaces.tmp
 login.applied
 /Shortcuts/
+app-groups.json
+tray-hidden.json
+clipboard-pins.dat
+banner-recovery-v1.dat
+startup-error.txt
+private-*.json

@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/media/cover.png" width="100%" alt="Lunokray, a Windows 11 taskbar with separate sections for apps, media, system controls and the clock">
+  <img src="docs/media/cover.png" width="100%" alt="Lunokray on a winter desktop, with the Dock, music, sound and clock in their own sections">
 </p>
 
 <p align="center">
   <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip"><img src="docs/media/download.png" width="30%" alt="Download Lunokray for Windows 11 x64"></a>
-  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/watch.png" width="29%" alt="Watch the full demo as an MP4"></a>
+  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/watch.png" width="29%" alt="Watch the 50-second demo"></a>
   <a href="https://boosty.to/z0ddix/donate"><img src="docs/media/support.png" width="37%" alt="Support development on Boosty"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.10.8">What’s new in 2.10.8</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.12.0">What’s new in 2.12</a> ·
   <a href="#linux-preview">Linux preview</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
@@ -18,25 +18,42 @@
   <a href="#license">License</a>
 </p>
 
-**Lunokray** is a free taskbar for Windows 11, with a [preview for Linux](#linux-preview). The Windows app is written in Rust. Press **Win** to find a file, hover over an app to preview its windows, or switch audio devices without leaving the bar. Arrange the Dock, player, system tray and clock in any order. Each display uses its own scale.
-
-[Local file search](#find-a-file-by-name) · [Custom glass colors](#make-the-bar-yours) · [Window sizing](#work-across-displays) · [Notification controls](#music-video-and-notifications)
+**Lunokray** is a free Windows 11 taskbar built in Rust, with a separate [Linux preview](#linux-preview). Put the clock at the top and the Dock at the bottom. Drag the keyboard layout next to the clock, group your favorite apps under one icon, or snap everything back into a single bar.
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/demo.gif" width="100%" alt="Lunokray in motion, from rearranging apps and previewing windows to changing the Quick settings layout"></a>
+  <a href="https://github.com/z0ddix322/Lunokray/releases/download/v2.12.0/Lunokray-demo.mp4"><img src="docs/media/rearrange.gif" width="100%" alt="Dragging the input language away from the speaker, snapping it to the clock and grouping two Dock apps"></a>
 </p>
 
-The [50-second demo](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4) shows the launcher, desktop menus, workspaces, calendar and player with sample apps and media.
+<p align="center">
+  <strong>50-second walkthrough</strong> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/download/v2.12.0/Lunokray-demo.mp4">English</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/download/v2.12.0/Lunokray-demo-ru.mp4">Russian</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/download/v2.12.0/Lunokray-demo-zh-CN.mp4">Simplified Chinese</a>
+</p>
 
-## Get started on Windows
+## Try it on Windows
 
-1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a folder you want to keep and run **Lunokray.exe** under your regular Windows account.
-2. Press **Win** to open the launcher. Try a file name or an app. Click the network icon for Quick settings or the speaker to switch audio devices.
-3. Press **Ctrl + Alt + ,** to open **Look and behavior**. Enable **Start at sign-in** if you want Lunokray to launch with Windows. **Language and interface** lets you override the system language. English, Russian and Simplified Chinese are available, with English as the fallback.
+1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a folder you want to keep and run **Lunokray.exe** under your regular account.
+2. Press **Win** to find an app or [search for a file](#find-a-file-by-name). Open **Look and behavior** with **Ctrl + Alt + ,** and choose **Panel layout**. You can also right-click the input language on the bar.
+3. Choose **Bottom**, **Split** or **Top**, then move individual buttons. **Join all** brings every button to the Dock’s edge. Use **Start at sign-in** if you want to keep this setup when Windows starts.
 
 > **Return to Windows** · Press **Ctrl + Alt + F12** to quit and restore the Windows taskbar. **Ctrl + Alt + F10** shows it for 16 seconds. Press the same shortcut again to switch back early.
 
-**Updating?** Quit Lunokray and replace the old program files. Settings, pins, workspaces and reminders stay in `%LOCALAPPDATA%\Lunokray`. The executable is unsigned. You can compare your download with the [SHA-256 checksums](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt).
+**Updating?** Quit Lunokray and replace the old program files. Settings, pins, workspaces and reminders stay in `%LOCALAPPDATA%\Lunokray`. The app is unsigned. You can compare your download with the [SHA-256 checksums](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt).
+
+## Arrange your desktop
+
+| Try this | How it works |
+| --- | --- |
+| Keep two apps together | Hold one Dock icon over another until the ring fills. Click the group to expand it. Right-click to rename it, add apps or switch between inline and grid views. |
+| Put the language switch by the clock | Click **EN** or the current language to cycle through layouts. Pull the button away to detach it. Hold it over the clock and release to join them. |
+| Keep the Dock within reach | Open **Panel layout** to center Start and Search while the Dock stays on screen. Switch this off to expand Start from the Dock. |
+| Choose where alerts appear | In **Notifications**, open the banner settings. Preview six positions, adjust the glow and choose 3, 5 or 8 seconds. |
+| Tidy up the tray | Press **Win + B**, then **Ctrl + H**. Select the icons to hide and click **Done**. A small clock marks a temporary choice. Outside this mode, right-click an icon to open the app’s own menu when available. |
+
+**Clipboard history is on by default.** Press **Ctrl + Alt + V** to search recent text or select **Pause** to stop collection. Recent copies stay in memory until you quit. Only text you pin is saved, protected by Windows for your account. [What Lunokray stores](docs/privacy.md#clipboard)
+
+[Panel layout and keyboard controls](docs/guide.md#panel-layout-and-shortcuts) · [Glass and colors](#make-the-bar-yours) · [Multiple monitors](#work-across-displays) · [Player wave and video](#music-video-and-notifications)
 
 ## Find a file by name
 
@@ -72,20 +89,25 @@ To get the blue and purple tiles shown above, open **Look and behavior → Panel
 | [Color and transparency](docs/guide.md#color-and-transparency) | Pick a color or paste a hex code for the whole bar or just one section. Glass keeps your custom tint and transparency when you open a menu. |
 | [Size and spacing](docs/guide.md#size-and-spacing) | Adjust the bar, app icons, menus, gaps and bottom margin independently. Right-click a Dock divider to open the controls. |
 | Animations | Choose Dynamic, Gentle or Spring, or switch motion off. |
-| Compact islands | Keep the network and speaker together. Battery status appears on laptops and tablets. Quick settings opens the tray, keyboard layout, workspaces and notifications. |
+| Compact islands | Network, sound and the active keyboard layout start together. Separate them or move the language next to the clock. Battery status appears on laptops and tablets. |
 | [Glass and wallpaper](docs/guide.md#glass-and-live-wallpaper) | Choose an aurora or a snowy cabin, use a local photo or video, or add falling snow to your own background. |
 
-[Watch the 11-second color walkthrough](https://github.com/z0ddix322/Lunokray/releases/download/v2.10.8/Lunokray-colors-en.mp4) to see how to tint the whole bar and give the tray its own color.
+[Watch the 11-second color walkthrough](https://github.com/z0ddix322/Lunokray/releases/download/v2.12.0/Lunokray-colors-en.mp4) to see how to tint the whole bar and give the tray its own color.
 
 ## Work across displays
 
-Maximized windows normally stop above the bar. Resize it and the available space changes with it. Turn on **Overlay windows** to let maximized windows reach the bottom edge behind the bar.
+By default, maximized windows leave room for the bar at each edge you use. Resize the bar and the work area follows. **Overlay windows** lets maximized windows extend behind it. Each monitor keeps its own scale.
 
 A full-screen game or video hides the bar on that display, including games running in a borderless window that fills the screen. Your other displays stay available. [Choose which displays use Lunokray and when the bar hides](docs/guide.md#multiple-displays-games-and-full-screen-video).
 
+## Dock and effects
+
+Open **Look and behavior → Dock**. Choose which windows each display shows, switch nearby icon magnification on or off, or try the liquid border around the player. Drop files onto the shelf button to collect shortcuts to them across folders. Drag a selection from the shelf to make a copy. Highlight a local file or folder in Explorer and press **Space** for a preview. Depending on the file type, you may see a Windows thumbnail or file details.
+
 ## Music, video and notifications
 
-- **Playback** follows Windows media sessions. Control tracks, seek, view lyrics or open a local video in Picture in Picture. Browser video and episode controls depend on what the browser and site expose. [Video guide](docs/guide.md#browser-video-and-picture-in-picture)
+- **Liquid player border** uses the bass, midrange and treble of the Windows output mix. It fades away on pause. Open **Look and behavior → Player wave** for six palettes, a custom five-color gradient, a solid color and a strength slider. [How audio is processed](docs/privacy.md#media-devices-and-network-requests)
+- **Playback** follows Windows media sessions. Control tracks, seek, view lyrics or open a local video in Picture in Picture. Hover over the player to reveal Picture in Picture in place of the meter when a video is detected. Browser video and episode controls depend on what the browser and site expose. [Video guide](docs/guide.md#browser-video-and-picture-in-picture)
 - **Notifications → Sources** lets you opt into **Only Lunokray banners** for supported apps after granting notification access. Windows handles other sources and system alerts. Click a banner to open the app when Windows makes it available. [Notification behavior and limits](docs/guide.md#calendar-reminders-and-notifications)
 
 ## Desktop menus and pointers
@@ -100,6 +122,8 @@ Enable **Desktop and file menus** under **Language and interface** to use Lunokr
 
 In **Look and behavior → Pointers**, preview four palettes and choose a size from 75% to 200%. **All Windows** applies 13 shared pointer shapes after confirmation. The bar, menus and player include 17 shapes. Turn off the option or quit to restore your previous scheme.
 
+[See window previews, pinning and Quick settings in motion](docs/media/demo.gif)
+
 ## Useful shortcuts
 
 | Keys | Action |
@@ -110,6 +134,7 @@ In **Look and behavior → Pointers**, preview four palettes and choose a size f
 | **Alt + Shift + Left / Right** | Move the focused Dock or tray icon |
 | **Shift + F10** | Open the selected item’s menu |
 | **Ctrl + Alt + ,** | Open Look and behavior |
+| **Ctrl + Alt + V** | Search and pin clipboard text |
 | **Ctrl + Alt + F12** | Quit and restore the Windows taskbar |
 
 ## Linux preview
@@ -139,6 +164,6 @@ Lunokray is source-available under the [Apache License 2.0 with the Commons Clau
 
 Lunokray is free to download. If it makes your desktop easier to use, you can [support development with a one-time donation on Boosty](https://boosty.to/z0ddix/donate). You choose the amount.
 
-[Author on Boosty](https://boosty.to/z0ddix) · [Report an issue](https://github.com/z0ddix322/Lunokray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+[Follow @z0ddix on X](https://x.com/z0ddix) · [Author on Boosty](https://boosty.to/z0ddix) · [Report an issue](https://github.com/z0ddix322/Lunokray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 For a bug report, include your OS version, Linux desktop and session type if applicable, monitor count, display scaling and steps to reproduce the problem. Remove personal information from screenshots before posting.

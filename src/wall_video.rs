@@ -123,6 +123,11 @@ impl Movie {
                 self.failed = self.playback.seek(0.).is_err();
                 self.playing = false;
             }
+            MFP_EVENT_TYPE_POSITION_SET | MFP_EVENT_TYPE_PLAY | MFP_EVENT_TYPE_PAUSE
+                if m.lParam.0 < 0 =>
+            {
+                self.failed = true
+            }
             MFP_EVENT_TYPE_ERROR => self.failed = true,
             _ => {}
         }

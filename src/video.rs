@@ -2,6 +2,8 @@
 // Media Foundation выводит кадры в собственный HWND, интерфейс рисует только полосы управления.
 #[path = "video_episodes.rs"]
 mod episodes;
+#[path = "video_restore.rs"]
+mod recovery;
 #[path = "wall_video.rs"]
 pub(crate) mod wall;
 use crate::{
@@ -251,7 +253,31 @@ impl IMFPMediaPlayerCallback_Impl for Listener_Impl {
                     }
                 }
             }
+            // Transport errors belong to one asynchronous command. The source
+            // and decoder can still be healthy and capable of playing.
             if status.is_err() {
+                #[cfg(feature = "review")]
+                if std::env::var_os("LUNOKRAY_REVIEW_LOCAL_VIDEO").is_some() {
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .append(true)
+                        .create(true)
+                        .open("player-errors.txt")
+                    {
+                        let _ = writeln!(
+                            f,
+                            "event={} status={:08X} state={} generation={}",
+                            ty.0, status.0, ev.eState.0, self.generation
+                        );
+                    }
+                }
+            }
+            if status.is_err()
+                && !matches!(
+                    ty,
+                    MFP_EVENT_TYPE_POSITION_SET | MFP_EVENT_TYPE_PAUSE | MFP_EVENT_TYPE_PLAY
+                )
+            {
                 ty = MFP_EVENT_TYPE_ERROR;
             }
             if matches!(
@@ -310,6 +336,7 @@ impl Drop for Surface {
 }
 
 struct Playback {
+    source: PathBuf,
     player: IMFPMediaPlayer,
     generation: usize,
     surface: Surface,
@@ -352,6 +379,7 @@ impl Playback {
                 )
             })?;
             let playback = Self {
+                source: file,
                 player,
                 generation,
                 surface,
@@ -365,7 +393,7 @@ impl Playback {
             Ok(playback)
         }
     }
-    fn start(&self, volume: f32, muted: bool, play: bool) -> Outcome<()> {
+    fn configure(&self, volume: f32, muted: bool) -> Outcome<()> {
         unsafe {
             let _ = self.player.SetBorderColor(COLORREF(0x00090606));
             if self.audio() {
@@ -374,6 +402,12 @@ impl Playback {
                     self.player.SetMute(true)?;
                 }
             }
+        }
+        Ok(())
+    }
+    fn start(&self, volume: f32, muted: bool, play: bool) -> Outcome<()> {
+        self.configure(volume, muted)?;
+        unsafe {
             if play {
                 self.player.Play()?;
             } else if self.seekable() {
@@ -641,6 +675,50 @@ impl Strip {
     }
 }
 
+// MFPlay completes SetPosition asynchronously. A resize of its video surface
+// or a Play while paused can invalidate the frame it is still decoding.
+#[derive(Clone, Copy, Debug)]
+struct PendingSeek {
+    sent: f64,
+    fallback: f64,
+    deadline: Instant,
+    retried: bool,
+    resume: bool,
+    pip: bool,
+}
+impl PendingSeek {
+    fn new(sent: f64, fallback: f64) -> Self {
+        Self {
+            sent,
+            fallback,
+            deadline: Instant::now() + Duration::from_secs(1),
+            retried: false,
+            resume: false,
+            pip: false,
+        }
+    }
+    fn following(self, target: f64, result: Option<i32>) -> Option<Self> {
+        let changed = self.sent != target;
+        if !changed && (self.retried || result != Some(MF_E_INVALIDMEDIATYPE.0)) {
+            return None;
+        }
+        // Only the most recent seek matters. Never repeat a failing seek
+        // indefinitely and never discard queued PiP or playback actions.
+        Some(Self {
+            retried: !changed,
+            resume: self.resume,
+            pip: self.pip,
+            ..Self::new(
+                target,
+                if result.is_some_and(|hr| hr >= 0) {
+                    self.sent
+                } else {
+                    self.fallback
+                },
+            )
+        })
+    }
+}
 struct PendingEpisode {
     index: usize,
     caption: String,
@@ -665,7 +743,9 @@ struct Video {
     volume: f32,
     duration: f64,
     position: f64,
-    seek_until: Option<Instant>,
+    seeking: Option<PendingSeek>,
+    restoring: Option<recovery::Restore>,
+    reopened: bool,
     aspect: f32,
     size: Option<SIZE>,
     saved: [Option<RECT>; 2],
@@ -702,7 +782,9 @@ impl Video {
             volume: 0.65,
             duration: 0.,
             position: 0.,
-            seek_until: None,
+            seeking: None,
+            restoring: None,
+            reopened: false,
             aspect: 16. / 9.,
             size: None,
             saved: [None, None],
@@ -1367,6 +1449,10 @@ impl Video {
         }
     }
     fn toggle_pip(&mut self) {
+        if let Some(q) = &mut self.seeking {
+            q.pip = !q.pip;
+            return;
+        }
         self.end_pointer();
         if unsafe { IsIconic(self.frame) }.as_bool() {
             unsafe {
@@ -1450,7 +1536,7 @@ impl Video {
         self.size = media.size();
         self.aspect = media.aspect().unwrap_or(16. / 9.);
         self.position = 0.;
-        self.seek_until = None;
+        self.seeking = None;
         self.phase = if playing {
             Phase::Playing
         } else {
@@ -1463,7 +1549,8 @@ impl Video {
         let Some(next) = self.pending.take() else {
             return;
         };
-        let play = self.phase != Phase::Paused;
+        let play = self.phase != Phase::Paused || self.seeking.is_some_and(|s| s.resume);
+        let change_pip = self.seeking.is_some_and(|s| s.pip);
         let old_playing = self.phase == Phase::Playing;
         if old_playing && let Some(previous) = &self.player {
             unsafe {
@@ -1480,6 +1567,7 @@ impl Video {
             return;
         }
         self.publisher.clear(self.frame);
+        self.reopened = false;
         self.player = Some(next.playback);
         self.caption = next.caption;
         self.episodes.commit(next.index);
@@ -1490,8 +1578,13 @@ impl Video {
             let _ = SetWindowTextW(self.frame, &HSTRING::from(window_title(&self.caption)));
         }
         self.loaded(play);
+        if change_pip {
+            self.toggle_pip();
+        }
     }
     fn fail(&mut self, reason: Failure) {
+        self.restoring = None;
+        self.seeking = None;
         self.pending.take();
         self.phase = Phase::Failed;
         self.fault = Some(reason);
@@ -1523,7 +1616,17 @@ impl Video {
             return;
         }
         if kind == MFP_EVENT_TYPE_ERROR {
-            self.fail(Failure::native(code));
+            self.playback_error(code, None);
+            return;
+        }
+        if code < 0 && matches!(kind, MFP_EVENT_TYPE_PLAY | MFP_EVENT_TYPE_PAUSE) {
+            self.playback_error(code, Some(kind == MFP_EVENT_TYPE_PLAY));
+            return;
+        }
+        if self.restoring.is_some() {
+            if let Err(e) = self.restore_event(kind, code) {
+                self.fail(e);
+            }
             return;
         }
         let Some(media) = &self.player else { return };
@@ -1540,15 +1643,12 @@ impl Video {
             MFP_EVENT_TYPE_PLAYBACK_ENDED => {
                 self.phase = Phase::Ended;
                 self.position = self.duration;
-                self.seek_until = None;
+                self.seeking = None;
                 if self.repeat {
                     self.toggle();
                 }
             }
-            MFP_EVENT_TYPE_POSITION_SET => {
-                self.seek_until = None;
-                media.paint();
-            }
+            MFP_EVENT_TYPE_POSITION_SET => self.finish_seek(Some(code)),
             _ => {}
         }
         self.progress();
@@ -1582,13 +1682,16 @@ impl Video {
         if !self.ready() {
             return;
         }
+        if self.seeking.is_some_and(|s| Instant::now() >= s.deadline) {
+            self.finish_seek(None);
+        }
         let Some(media) = &self.player else { return };
         if self.duration <= 0. {
             self.duration = media.duration();
             self.can_seek = media.seekable() && self.duration > 0.;
         }
         if self.phase == Phase::Playing
-            && self.seek_until.is_none_or(|t| Instant::now() > t)
+            && self.seeking.is_none()
             && let Some(value) = media.position()
         {
             self.position = if self.duration > 0. {
@@ -1603,6 +1706,12 @@ impl Video {
     }
     fn toggle(&mut self) {
         if !self.ready() {
+            return;
+        }
+        if self.phase == Phase::Paused
+            && let Some(s) = &mut self.seeking
+        {
+            s.resume = !s.resume;
             return;
         }
         let Some(media) = &self.player else { return };
@@ -1620,23 +1729,61 @@ impl Video {
                 self.phase = next;
                 self.progress();
             }
-            Err(err) => self.fail(err.into()),
+            Err(err) => self.playback_error(err.code().0, Some(self.phase != Phase::Playing)),
         }
+    }
+    fn finish_seek(&mut self, result: Option<i32>) {
+        let Some(media) = &self.player else { return };
+        let Some(action) = self.seeking.take() else {
+            if result.is_some_and(|hr| hr >= 0) {
+                media.paint();
+            }
+            return;
+        };
+        let mut ok = result.is_some_and(|hr| hr >= 0);
+        if let Some(next) = action.following(self.position, result) {
+            if media.seek(next.sent).is_ok() {
+                self.seeking = Some(next);
+                return;
+            }
+            ok = false;
+        }
+        if !ok {
+            // A rejected seek is not an error opening the source. Keep
+            // the decoder alive and publish its actual position.
+            self.position = media
+                .position()
+                .unwrap_or(action.fallback)
+                .clamp(0., self.duration);
+        }
+        media.paint();
+        if action.pip {
+            self.toggle_pip();
+        }
+        if action.resume && self.phase == Phase::Paused {
+            self.toggle();
+        }
+        self.progress();
     }
     fn seek(&mut self, at: f64) {
         if !self.can_seek || !self.ready() {
             return;
         }
-        let Some(media) = &self.player else { return };
         let target = at.clamp(0., (self.duration - 0.01).max(0.));
-        if media.seek(target).is_ok() {
+        if self.seeking.is_some() {
             self.position = target;
-            self.seek_until = Some(Instant::now() + Duration::from_secs(1));
+            self.progress();
+            return;
+        }
+        let Some(media) = &self.player else { return };
+        if media.seek(target).is_ok() {
+            self.seeking = Some(PendingSeek::new(target, self.position));
+            self.position = target;
             if self.phase == Phase::Ended {
                 self.phase = Phase::Paused;
             }
         } else {
-            self.position = media.position().unwrap_or_default();
+            self.position = media.position().unwrap_or(self.position);
         }
         self.progress();
     }
@@ -2220,6 +2367,67 @@ fn run(path: &Path, pip: bool, mut after_tick: impl FnMut(&mut Video)) -> Outcom
     Ok(())
 }
 
+#[cfg(feature = "review")]
+pub(crate) fn private_video_fixture() {
+    assert!(crate::shell::tray().is_none());
+    let path = std::env::current_dir()
+        .unwrap()
+        .join("test-video/Player 01.mp4");
+    let deadline = Instant::now() + Duration::from_secs(18);
+    let mut previous = None;
+    let force = std::env::var_os("LUNOKRAY_REVIEW_FORCE_RECOVER").is_some();
+    let mut forced = false;
+    let mut restore_check = None;
+    assert!(
+        run(&path, false, |v| {
+            if !forced && force && v.phase == Phase::Playing && v.pip && v.position >= 5.0 && v.pending.is_none() {
+                let generation=v.player.as_ref().unwrap().generation;
+                let state=(v.frame,v.pip,v.muted,v.volume,v.repeat,v.position);
+                v.on_media(generation,MFP_EVENT_TYPE_ERROR,MF_E_INVALIDMEDIATYPE.0);
+                assert!(v.restoring.is_some());
+                restore_check=Some((generation,state));
+                forced=true;
+            }
+            if v.ready() && let Some((generation,(frame,pip,muted,volume,repeat,at)))=restore_check.take() {
+                assert_ne!(generation,v.player.as_ref().unwrap().generation);
+                assert_eq!((v.frame,v.pip,v.muted,v.volume,v.repeat),(frame,pip,muted,volume,repeat));
+                assert!(v.phase==Phase::Playing && (v.position-at).abs()<0.45);
+                // Even an error arriving late from the old player must be ignored.
+                v.on_media(generation,MFP_EVENT_TYPE_ERROR,MF_E_INVALIDMEDIATYPE.0);
+                assert!(v.ready() && v.restoring.is_none());
+                std::fs::write("resume-verified.txt",format!("Restored at {at:.2}s, reached {:.2}s. Same window, level, mute, repeat and PiP. Ignored stale error.",v.position)).unwrap();
+            }
+            let status = (v.phase, v.pip, v.reopened);
+            if previous != Some(status) {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open("player-check.txt")
+                {
+                    let _ = writeln!(
+                        f,
+                        "phase={:?} pip={} position={:.2} duration={:.2} reopened={} fault={:?}",
+                        v.phase,
+                        v.pip,
+                        v.position,
+                        v.duration,
+                        v.reopened,
+                        v.fault.as_ref().map(|f| f.details.as_str())
+                    );
+                }
+                previous = Some(status);
+            }
+            if Instant::now() > deadline || v.phase == Phase::Failed {
+                unsafe {
+                    let _ = PostMessageW(Some(v.frame), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        })
+        .is_ok()
+    );
+}
+
 pub fn video_main(path: &Path, pip: bool) {
     if let Err(failure) = run(path, pip, |_| {}) {
         let message = format!(
@@ -2241,6 +2449,46 @@ pub fn video_main(path: &Path, pip: bool) {
 #[cfg(test)]
 mod playback_input_tests {
     use super::*;
+    #[test]
+    fn pending_position_keeps_last_intent_and_retries_only_the_transient_failure_once() {
+        let mut p = PendingSeek::new(5., 1.);
+        p.pip = true;
+        p.resume = true;
+        assert!(p.following(5., Some(0)).is_none());
+        assert!(p.following(5., None).is_none());
+        assert!(p.following(5., Some(-1)).is_none());
+        let next = p.following(5., Some(MF_E_INVALIDMEDIATYPE.0)).unwrap();
+        assert!(next.pip && next.resume && next.retried);
+        assert_eq!(next.fallback, 1.);
+        assert!(next.following(5., Some(MF_E_INVALIDMEDIATYPE.0)).is_none());
+        let moved = next.following(7., Some(0)).unwrap();
+        assert!(moved.pip && moved.resume && !moved.retried);
+        assert_eq!(moved.sent, 7.);
+        assert_eq!(moved.fallback, 5.);
+    }
+    #[test]
+    fn paused_seek_queues_only_one_resume_and_one_pip_and_can_reverse_both() {
+        let mut video = Video::new(HWND::default(), String::new(), false);
+        video.phase = Phase::Paused;
+        video.duration = 100.;
+        video.position = 5.;
+        video.can_seek = true;
+        video.seeking = Some(PendingSeek::new(5., 1.));
+        video.toggle_pip();
+        video.toggle();
+        video.seek(10.);
+        video.seek(16.);
+        let p = video.seeking.unwrap();
+        assert!(p.resume && p.pip);
+        assert_eq!(p.sent, 5.);
+        assert_eq!(video.position, 16.);
+        assert_eq!(video.phase, Phase::Paused);
+        assert!(!video.pip);
+        video.toggle();
+        video.toggle_pip();
+        let p = video.seeking.unwrap();
+        assert!(!p.resume && !p.pip);
+    }
     #[test]
     fn cancelled_seek_never_changes_the_published_position() {
         let mut v = Video::new(HWND::default(), String::new(), false);

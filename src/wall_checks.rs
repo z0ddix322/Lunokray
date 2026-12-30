@@ -12,6 +12,7 @@ pub(crate) fn exercise(dir: &Path) -> Duration {
         height: 360,
         dpi: 1.,
         reserved: 0.,
+        reserved_top: 0.,
     });
     let mut req = Request::new(&Config::default(), 1);
     let load = |req: &Request, media: &mut Option<Media>| {

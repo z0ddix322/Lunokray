@@ -25,7 +25,7 @@ struct View {
     palette: crate::panel_color::Palette,
     visible: bool,
     visibility: crate::visibility::Visibility,
-    dirty: u8,
+    dirty: Mask,
     next: Instant,
 }
 impl View {
@@ -40,14 +40,26 @@ impl View {
             palette: Default::default(),
             visible: false,
             visibility: Default::default(),
-            dirty: 15,
+            dirty: STRIP,
             next: Instant::now(),
         })
     }
     fn paint(&mut self, bar: &mut Bar, now: Instant, force: bool) -> Result<()> {
-        if !force && now < self.next && !self.visibility.moving() {
+        if !force
+            && now < self.next
+            && !self.visibility.moving()
+            && !(self.visible && bar.wave.mask & (1 << MUSIC) != 0)
+        {
             return Ok(());
         }
+        let switched = bar.apps.select_projection(self.screen);
+        let result = self.paint_projection(bar, now, force);
+        if switched {
+            bar.apps.select_projection(bar.screen);
+        }
+        result
+    }
+    fn paint_projection(&mut self, bar: &mut Bar, now: Instant, force: bool) -> Result<()> {
         self.next = now
             + Duration::from_millis(if bar.page == "colors" {
                 16
@@ -62,6 +74,7 @@ impl View {
             &bar.cfg,
             crate::visibility::Activity {
                 safe: bar.safe,
+                portable: bar.devices.state.portable,
                 paused: bar.pause_until.is_some(),
                 ..Default::default()
             },
@@ -69,10 +82,7 @@ impl View {
         let visible = self.visibility.visible();
         let slide = self.visibility.offset(self.screen);
         let moving = slide != self.visibility.presented;
-        let mut layout = bar.geometry();
-        layout.active = None;
-        layout.screen = self.screen.logical();
-        layout.reserve = self.screen.reserved;
+        let layout = bar.idle_for(self.screen);
         let mut row = layout.row();
         for p in &mut row {
             *p = p.aligned(self.screen.dpi);
@@ -84,19 +94,33 @@ impl View {
             .iter()
             .zip(bar.cfg.panel_colors.sections)
             .enumerate()
-            .fold(0u8, |mask, (i, (a, b))| mask | (u8::from(*a != b) << i));
+            .fold(0, |mask, (i, (a, b))| {
+                mask | if *a == b {
+                    0
+                } else if i == CONTROL {
+                    SYSTEM
+                } else {
+                    1 << i
+                }
+            });
         let full = force || material || visible != self.visible || self.row != row;
         if full {
-            self.dirty = 15;
+            self.dirty = STRIP;
         } else {
             self.dirty |= changed_fill;
         }
-        if !full && (!visible || self.dirty == 0 && !moving) {
+        let wave = bar.wave.mask & (1 << MUSIC);
+        if !full && (!visible || self.dirty == 0 && !moving && wave == 0) {
             return Ok(());
         }
         if visible {
             let mut editor = Editor::default();
             for (i, &w) in layout.widths.iter().enumerate() {
+                if w == 0. {
+                    self.layers[i] = None;
+                    self.dirty &= !(1 << i);
+                    continue;
+                }
                 if self.dirty & (1 << i) == 0 && self.layers[i].is_some() {
                     continue;
                 }
@@ -127,14 +151,18 @@ impl View {
                     );
             }
         }
+        self.dirty |= wave;
         if !full && self.dirty == 0 && !moving {
             return Ok(());
         }
         let dirty = if full {
             None
         } else if moving || slide > 0. {
-            self.renderer
-                .region(row.into_iter().map(|p| self.visibility.sweep(p, slide)))
+            self.renderer.region(
+                row.into_iter()
+                    .enumerate()
+                    .map(|(i, p)| self.visibility.sweep(p, slide, bar.cfg.arrangement.top[i])),
+            )
         } else {
             self.renderer.region(
                 row.iter()
@@ -147,16 +175,17 @@ impl View {
         self.renderer.set_clip(dirty);
         self.renderer.begin();
         if visible {
-            for (i, (&p, layer)) in row.iter().zip(&self.layers).enumerate() {
+            let painted: Row = std::array::from_fn(|i| {
+                self.visibility
+                    .translated(row[i], self.screen, bar.cfg.arrangement.top[i])
+            });
+            bar.cfg.paint_strip(&self.renderer, painted, None, None);
+            for (i, (&p, layer)) in painted.iter().zip(&self.layers).enumerate() {
                 if let Some(l) = layer {
-                    let p = self.visibility.translated(p, self.screen);
-                    self.renderer.bar_backdrop(
-                        p,
-                        false,
-                        bar.cfg.islands,
-                        bar.cfg.panel_colors.sections[i],
-                    );
                     self.renderer.composite(&l.bmp, p, 1.)?;
+                    if i == MUSIC {
+                        bar.player_wave(&self.renderer, p, false)?;
+                    }
                 }
             }
         }
@@ -192,7 +221,7 @@ impl View {
             && !bar.motion.moving(now)
             && bar.first_frame.is_none();
         bar.apps.window_fx.cancel();
-        let pending = bar.changed & 15;
+        let pending = bar.changed & STRIP;
         if bar.press.is_some() {
             bar.cancel_press()
         }
@@ -201,6 +230,7 @@ impl View {
         bar.hide_peek();
         bar.pip.hide();
         bar.menu = None;
+        bar.center = Default::default();
         bar.toast = None;
         bar.tip.clear();
         bar.peek_suppress.clear();
@@ -212,9 +242,12 @@ impl View {
         self.dirty |= pending;
         self.next = now;
         self.sync(bar, now, false)?;
-        let clear = (bar.changed & 15) | (1 << APPS);
+        let clear = (bar.changed & STRIP) | (1 << APPS) | (1 << MUSIC);
         std::mem::swap(&mut self.h, &mut bar.hwnd);
         std::mem::swap(&mut self.screen, &mut bar.screen);
+        if bar.apps.select_projection(bar.screen) {
+            bar.apps.reset_projection_motion();
+        }
         std::mem::swap(&mut self.renderer, &mut bar.renderer);
         std::mem::swap(&mut self.layers, &mut bar.layers);
         std::mem::swap(&mut self.visible, &mut bar.visible);
@@ -232,6 +265,8 @@ impl View {
         bar.redraw = false;
         bar.row_presented = bar.visible;
         bar.can_reuse = bar.visible;
+        bar.overlays = None;
+        bar.unpresented = 0;
         // The previous monitor only needs its hover cleared, unless it also
         // had a popup, animation, drag or fullscreen visibility change.
         self.dirty = clear;
@@ -310,7 +345,7 @@ impl Displays {
             .any(|pixel| pixel[3] != 0);
         assert_eq!(painted, expected);
     }
-    fn select(&mut self, bar: &mut Bar, h: HWND) -> Result<()> {
+    pub(crate) fn select(&mut self, bar: &mut Bar, h: HWND) -> Result<()> {
         if bar.hwnd != h
             && shell::pid(h) == std::process::id()
             && let Some(view) = self.others.iter_mut().find(|v| v.h == h)
@@ -364,19 +399,20 @@ impl Displays {
                 .all(|(s, (h, existing))| {
                     let mut before = *existing;
                     before.reserved = s.reserved;
+                    before.reserved_top = s.reserved_top;
                     *s == before && ready(HWND(*h as _), *s)
                 })
         {
             // A work-area adjustment is not a topology change. Keep the
             // active monitor, slider capture, menu and secondary hosts.
             for (s, (raw, existing)) in monitors.iter().zip(&mut bar.displays) {
-                if s.reserved != existing.reserved {
-                    existing.reserved = s.reserved;
+                if (s.reserved, s.reserved_top) != (existing.reserved, existing.reserved_top) {
+                    *existing = *s;
                     if *raw == bar.hwnd.0 as isize {
-                        bar.screen.reserved = s.reserved;
+                        bar.screen = *s;
                     }
                     if let Some(view) = self.others.iter_mut().find(|v| v.h.0 as isize == *raw) {
-                        view.screen.reserved = s.reserved;
+                        view.screen = *s;
                     }
                 }
             }
@@ -424,7 +460,7 @@ impl Displays {
     }
     pub fn refresh(&mut self, bar: &mut Bar, now: Instant) -> Result<()> {
         for view in &mut self.others {
-            view.dirty |= bar.changed & 15;
+            view.dirty |= bar.changed & STRIP;
             if now >= view.next
                 && view.h != bar.primary_hwnd
                 && shell::pid(view.h) != std::process::id()
@@ -445,17 +481,20 @@ impl Displays {
         bar.secondary_visible = self.others.iter().any(|v| v.visible);
         if !bar.safe {
             if bar.guard.is_some()
+                && !bar.press.as_ref().is_some_and(|p| p.is_drag || p.icon_drag)
                 && bar.pause_until.is_none()
                 && self.next_insets.is_none_or(|t| now >= t)
             {
                 self.next_insets = Some(now + Duration::from_millis(100));
-                let idle = bar.geometry();
                 let overlay = bar.cfg.overlay_windows || bar.cfg.auto_hide;
                 for &(h, screen) in &bar.displays {
+                    let idle = bar.idle_for(screen);
                     let wanted = idle.work_depth(screen, overlay);
+                    let top = idle.depth(screen, overlay, true);
                     let handle = HWND(h as _);
-                    if shell::work_area::requested(handle) != Some(wanted)
-                        && shell::work_area::request(handle, wanted)
+                    if (shell::work_area::requested(handle) != Some(wanted)
+                        || shell::work_area::requested_top(handle) != Some(top))
+                        && shell::work_area::request(handle, wanted, top)
                     {
                         // The guard changes the work area without broadcasting
                         // WM_SETTINGCHANGE to the entire desktop. Observe it
@@ -473,22 +512,38 @@ impl Displays {
                     && !v.moving()
                     && v.presented == 0.
             };
+            let upper = !bar
+                .cfg
+                .arrangement
+                .edges(bar.cfg.music, bar.cfg.islands, bar.devices.state.portable)
+                .1;
+            let height = |row: &Row, screen: Screen| {
+                row.iter()
+                    .enumerate()
+                    .find(|(slot, p)| {
+                        bar.cfg.arrangement.top[*slot] == upper
+                            && p.alpha >= 0.7
+                            && p.h <= HEIGHT * 1.5
+                    })
+                    .map_or_else(|| bar.cfg.strip_height(screen.reserved), |(_, p)| p.h)
+            };
             self.edges.sync(
                 std::iter::once((
                     bar.hwnd,
                     bar.screen,
                     enabled(bar.visible, &bar.visibility),
-                    bar.cfg.strip_height(bar.screen.reserved),
+                    height(&bar.shown, bar.screen),
                 ))
                 .chain(self.others.iter().map(|v| {
                     (
                         v.h,
                         v.screen,
                         enabled(v.visible, &v.visibility),
-                        v.row[APPS].h,
+                        height(&v.row, v.screen),
                     )
                 })),
                 bar.cfg.bottom,
+                upper,
             );
         }
         Ok(())
@@ -507,7 +562,19 @@ impl Displays {
                             bar.close(false);
                         }
                         let (w, h) = bar.screen.logical();
-                        bar.menu_anchor = (w - 8., h - bar.strip_inset());
+                        let upper = !bar
+                            .cfg
+                            .arrangement
+                            .edges(bar.cfg.music, bar.cfg.islands, bar.devices.state.portable)
+                            .1;
+                        bar.menu_anchor = (
+                            w - 8.,
+                            if upper {
+                                bar.strip_inset()
+                            } else {
+                                h - bar.strip_inset()
+                            },
+                        );
                         crate::contextual::menu(bar, APPS, "");
                     }
                 }

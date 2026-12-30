@@ -29,7 +29,7 @@ use windows::{
 
 pub enum Async {
     ContextError(&'static str),
-    Tray(bool),
+    Tray(std::result::Result<(), &'static str>),
     Radio(crate::quick::Link, bool, bool),
     Browser(bool, isize),
     BrowserExit(bool),
@@ -61,7 +61,10 @@ pub struct Press {
     pub is_drag: bool,
     pub drag_since: Option<Instant>,
     pub origin: Row,
-    pub order: [String; 4],
+    pub order: [String; N],
+    pub groups: crate::clusters::Groups,
+    pub join: Option<crate::clusters::Join>,
+    pub top: [bool; N],
     pub button: u32,
     pub icon_drag: bool,
 }
@@ -82,6 +85,8 @@ pub struct Bar {
     pub cfg: Config,
     pub sizing: crate::sizing::Editor,
     pub colors: crate::panel_color::Editor,
+    pub clips: crate::clips::Clips,
+    pub center: crate::arrangement::Transition,
     pub wall: crate::wallpaper::Controller,
     pub auto: bool,
     pub apps: Apps,
@@ -95,6 +100,13 @@ pub struct Bar {
     pub pointer_confirm: bool,
     pub pointer_state: crate::pointers::scheme::Status,
     pub desktop_menu: Option<crate::desktop_menu::DesktopMenu>,
+    pub wave: crate::wave::Water,
+    pub wave_picker: crate::wave::Picker,
+    pub shelf_hover: bool,
+    pub shelf_glow: f32,
+    pub shelf_count: usize,
+    pub shelf: crate::shelf::Shelf,
+    pub file_preview: Option<crate::file_preview::FilePreview>,
     pub gallery: crate::themes::Gallery,
     pub themes: crate::themes::Editor,
     pub notices: crate::notices::Center,
@@ -113,10 +125,10 @@ pub struct Bar {
     pub session: Instant,
     pub motion: Motion,
     pub shown: Row,
-    pub layers: [Option<Layer>; 4],
-    pub old: [Option<ID2D1Bitmap>; 4],
+    pub layers: [Option<Layer>; N],
+    pub old: [Option<ID2D1Bitmap>; N],
     pub page: &'static str,
-    pub changed: u8,
+    pub changed: Mask,
     pub redraw: bool,
     pub running: bool,
     pub visible: bool,
@@ -162,6 +174,9 @@ pub struct Bar {
     // The DIB already holds exactly the four capsules, potentially mid-transition.
     pub row_presented: bool,
     pub can_reuse: bool,
+    // Last submitted overlay extents. Never infer them from the next animation.
+    pub overlays: Option<[Option<Place>; 2]>,
+    pub unpresented: Mask,
     pub small_frames: u64,
 }
 impl Bar {
@@ -210,8 +225,17 @@ impl Bar {
             pointer_confirm: false,
             pointer_state: Default::default(),
             desktop_menu: None,
+            wave: Default::default(),
+            wave_picker: Default::default(),
+            shelf_hover: false,
+            shelf_glow: 0.,
+            shelf_count: 0,
+            shelf: crate::shelf::Shelf::new(),
+            file_preview: None,
             sizing: Default::default(),
             colors: Default::default(),
+            clips: crate::clips::Clips::new(&data, safe),
+            center: Default::default(),
             gallery: Default::default(),
             themes: Default::default(),
             notices: crate::notices::Center::new(safe),
@@ -237,12 +261,12 @@ impl Bar {
             keys: None,
             guard: None,
             session: now,
-            motion: Motion::new([Place::default(); 4], now),
-            shown: [Place::default(); 4],
+            motion: Motion::new([Place::default(); N], now),
+            shown: [Place::default(); N],
             layers: std::array::from_fn(|_| None),
             old: std::array::from_fn(|_| None),
             page: "",
-            changed: 15,
+            changed: STRIP,
             redraw: true,
             running: true,
             visible: true,
@@ -287,6 +311,8 @@ impl Bar {
             frame_count: 0,
             row_presented: false,
             can_reuse: false,
+            overlays: None,
+            unpresented: 0,
             small_frames: 0,
         };
         this.apps.set_interactive(!safe);
@@ -305,23 +331,29 @@ impl Bar {
         Ok(())
     }
     pub fn expanded(&self) -> Option<usize> {
-        if matches!(self.page, "" | "appmenu" | "sizes" | "colors") {
+        if self.floating_page() || self.page.is_empty() {
             None
         } else {
             Some(slot(self.page))
         }
     }
-    pub fn widths(&self) -> [f32; 4] {
-        [
-            self.dock_start() + 7. + self.apps.width(),
-            254.,
-            if self.cfg.islands {
-                crate::islands::width(&self.devices.state)
-            } else {
-                195.
-            },
-            views::date_width(&self.cfg, &self.planner.timer_label()),
-        ]
+    pub fn widths(&self) -> [f32; N] {
+        let o = &self.cfg;
+        let mut widths = [0.; N];
+        for (i, w) in widths.iter_mut().enumerate() {
+            if i != MUSIC && !present(i, o.music, o.islands, self.devices.state.portable) {
+                continue;
+            }
+            *w = match i {
+                APPS => self.dock_start() + 7. + self.apps.width(),
+                MUSIC => 254.,
+                DATE => views::date_width(o, &self.planner.timer_label()),
+                POWER => 72.,
+                LANG => 44.,
+                _ => 40.,
+            };
+        }
+        widths
     }
     pub fn geometry(&self) -> Geometry {
         Geometry {
@@ -333,10 +365,22 @@ impl Bar {
             left: self.cfg.taskbar.left,
             flat: self.cfg.flat,
             order: self.cfg.sequence(),
+            top: self.cfg.arrangement.top,
+            groups: self.cfg.arrangement.groups,
             music: self.cfg.music,
             active: self.expanded().map(|k| (k, body(self.page))),
             reserve: self.screen.reserved,
         }
+    }
+    /// Idle layout in this monitor's coordinate system. The active monitor
+    /// can have a different number of unpinned apps and separate buttons.
+    pub(crate) fn idle_for(&self, screen: Screen) -> Geometry {
+        let mut g = self.geometry();
+        g.active = None;
+        g.screen = screen.logical();
+        g.reserve = screen.reserved;
+        g.widths[APPS] = self.dock_start() + 7. + self.apps.projection_width(screen);
+        g
     }
     pub(crate) fn target_row(&self) -> Row {
         let mut row = self.geometry().row();
@@ -354,20 +398,23 @@ impl Bar {
         row
     }
     pub fn dirty(&mut self, i: usize) {
+        if i == APPS && self.centered() {
+            self.changed |= OVERLAY;
+        }
         if i <= crate::peek::SLOT {
-            self.changed |= 1 << i;
+            self.changed |= if i == CONTROL { SYSTEM } else { 1 << i };
         } else {
-            self.changed |= 16;
+            self.changed |= OVERLAY;
         }
         self.redraw = true;
     }
     pub fn repaint(&mut self) {
-        self.changed = 63;
+        self.changed = ALL_LAYERS;
         self.redraw = true;
     }
     pub fn dirty_page(&mut self) {
-        if matches!(self.page, "appmenu" | "sizes" | "colors") {
-            self.dirty(4);
+        if self.floating_page() {
+            self.dirty(N);
         } else if let Some(i) = self.expanded() {
             self.dirty(i);
         }
@@ -394,7 +441,7 @@ impl Bar {
         }
         // A newly opened window can make the row shrink to fit even
         // without a slider change. Refresh the actual height in the editor.
-        if self.page == "sizes" {
+        if self.page == "sizes" || self.page == "arrange" || self.centered() {
             self.dirty(N);
         }
         self.hide_peek();
@@ -426,6 +473,7 @@ impl Bar {
         if self.screen.canvas() != new.canvas() || self.screen.dpi != new.dpi {
             let (w, h, x, y) = new.canvas();
             self.renderer = Renderer::new(w, h, x, y, new.dpi)?;
+            self.center = Default::default();
             self.layers = std::array::from_fn(|_| None);
             self.old = std::array::from_fn(|_| None);
             self.menu = None;
@@ -433,6 +481,8 @@ impl Bar {
         }
         self.row_presented = false;
         self.can_reuse = false;
+        self.overlays = None;
+        self.unpresented = 0;
         self.screen = new;
         self.visibility = Default::default();
         self.repaint();
@@ -588,6 +638,10 @@ impl Bar {
         }
         let prior = self.expanded();
         let was = self.page;
+        self.prepare_center(id);
+        if was == "clips" {
+            self.clips.close();
+        }
         if matches!(was, "launcher" | "search") && was != id {
             self.apps.stop_search();
         }
@@ -649,17 +703,29 @@ impl Bar {
             self.cancel_press();
         }
         self.page = id;
-        if id == "sizes" {
+        if id == "clips" {
+            self.clips.open();
+            self.editor.focus("clips:search", "");
+        }
+        if id == "wave" {
+            self.open_wave_picker(was);
+        } else if id == "sizes" {
             self.sizing.open(&self.cfg);
         } else if id == "colors" {
             self.colors.open(&self.cfg);
         }
         let active = self.expanded();
-        for i in 0..4 {
+        for i in 0..N {
             // The last *presented* frame decides what to freeze. A busy UI thread
             // can pass the timer deadline before the final frame reaches DWM.
             if self.old[i].is_some() {
-                self.old[i] = self.renderer.freeze(self.shown[i]);
+                let mut at = self.shown[i];
+                at.bottom += if self.cfg.arrangement.top[i] {
+                    -self.visibility.presented
+                } else {
+                    self.visibility.presented
+                };
+                self.old[i] = self.renderer.freeze(at);
             } else if Some(i) == prior || Some(i) == active {
                 self.old[i] = self.layers[i].as_ref().map(|l| l.bmp.clone());
             } else {
@@ -720,7 +786,7 @@ impl Bar {
         if message.is_empty() {
             return;
         }
-        let (sw, sh) = self.screen.logical();
+        let (sw, _) = self.screen.logical();
         let message = if sticky {
             crate::i18n::tr(message)
         } else {
@@ -730,7 +796,7 @@ impl Bar {
             .chars()
             .map(|c| if c >= '\u{2e80}' { 13. } else { 7. })
             .sum();
-        let width = (ems + 30.).clamp(90., (sw - 30.).min(670.));
+        let width = (ems + 30.).clamp(90., 670.).min((sw - 10.).max(1.));
         let mut ui = Ui::new(width, 34., self.cfg.color());
         ui.raw_center(10., 0., width - 20., 34., message, 12.6, WHITE, 500);
         let mut x = if sticky {
@@ -738,25 +804,8 @@ impl Bar {
         } else {
             self.pointer.0 - width / 2.
         };
-        x = x.clamp(5., sw - width - 5.);
-        let above = sh - self.strip_inset() - 7.;
-        let y = if sticky {
-            self.motion
-                .to
-                .iter()
-                .filter(|p| p.alpha > 0.5)
-                .map(|p| p.rect().y)
-                .chain(self.menu.as_ref().map(|(_, p)| p.rect().y))
-                .fold(above, f32::min)
-                - 9.
-        } else {
-            (self.pointer.1 - 20.).min(above)
-        };
-        let bottom = if y < 38. {
-            if sticky { above } else { self.pointer.1 + 57. }
-        } else {
-            y
-        };
+        x = x.clamp(5., (sw - width - 5.).max(5.));
+        let bottom = self.feedback_bottom(sticky);
         if let Ok(layer) = self.renderer.texture(ui, 0., &mut self.editor) {
             self.toast = Some(Notice {
                 layer,

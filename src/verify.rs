@@ -2,9 +2,14 @@
 #[cfg(test)]
 mod color_guide;
 mod colors;
+#[cfg(test)]
+mod edition;
 mod experience;
+#[cfg(test)]
+mod reel;
 mod sizing;
 mod taskbar;
+mod wave;
 use crate::{bar::Bar, layout::*, shell::Screen};
 use std::{
     fs,
@@ -44,6 +49,11 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
                 }
             }
         }
+        // Language choices always use their native names, including the tooltip.
+        // Keep checking every other string in this view and all other views.
+        if name == "personal" {
+            lines.remove(crate::i18n::Language::Russian.label());
+        }
         if !lines.is_empty() {
             use std::io::Write;
             if let Ok(mut report) = fs::OpenOptions::new()
@@ -56,6 +66,27 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
                 }
             }
         }
+    }
+    if std::env::var_os("LUNOKRAY_REVIEW_COMPACT").is_some()
+        && !matches!(
+            name,
+            "dock"
+                | "arrange"
+                | "clips"
+                | "launcher"
+                | "search"
+                | "tray"
+                | "notices_access"
+                | "hotkeys"
+                | "look"
+                | "wave"
+                | "wave-custom"
+                | "browser-pill"
+                | "browser-hover"
+                | "music-file-hover"
+        )
+    {
+        return Ok(());
     }
     let pixels = bar.renderer.surface.pixels();
     if matches!(
@@ -86,11 +117,18 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
             | "spaces"
             | "spaces-ready"
             | "idle"
+            | "arrange"
+            | "clips"
+            | "search"
+            | "tray"
+            | "hotkeys"
             | "launcher"
             | "look"
             | "controls"
             | "pin-launcher"
             | "taskbar"
+            | "dock"
+            | "wave"
             | "system_tools"
             | "music-playing"
             | "context-app"
@@ -98,6 +136,8 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
             | "peek-three"
             | "peek-one"
             | "browser-pill"
+            | "wave-custom"
+            | "browser-hover"
             | "playing-strip"
             | "snow"
             | "calendar"
@@ -294,7 +334,7 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
         click(bar, "theme:g:0")? && click(bar, "theme:design:prev")? && click(bar, "theme:apply")?;
     ok &= bar.page == "themes" && bar.cfg.themes.overrides() == 1;
     ok &= click(bar, "theme:apply")? && bar.page == "look" && bar.cfg.themes.overrides() == 0;
-    ok &= (0..4).all(|slot| bar.theme_choice(slot, "").design == 6);
+    ok &= (0..N).all(|slot| bar.theme_choice(slot, "").design == 6);
     check(actions, "theme-overwrite-confirmation", ok);
     for step in 0..7 {
         bar.switch("themes");
@@ -416,10 +456,13 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
 }
 
 fn icon_points(bar: &Bar, prefix: &str) -> Vec<(String, f32, f32)> {
-    let Some(layer) = bar.layers[APPS].as_ref() else {
+    let Some((layer, pos)) = (if bar.centered_apps() && !prefix.starts_with("a:t:") {
+        bar.menu.as_ref().map(|(layer, p)| (layer, *p))
+    } else {
+        bar.layers[APPS].as_ref().map(|l| (l, bar.shown[APPS]))
+    }) else {
         return vec![];
     };
-    let pos = bar.shown[APPS];
     let sx = pos.w / (layer.ui.width + 2. * layer.pad);
     let sy = pos.h / (layer.ui.height + 2. * layer.pad);
     layer
@@ -471,7 +514,7 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
     };
     let before = bar.cfg.clone();
     bar.toast = None;
-    bar.cfg.order = ["apps", "music", "controls", "date"].map(str::to_owned);
+    bar.cfg.order = default_order();
     bar.cfg.glass = true;
     bar.cfg.glass_level = 2;
     bar.cfg.islands = false;
@@ -489,7 +532,7 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
         ("s:controls", "context-network", "Сеть", 3),
         ("s:clock", "context-clock", "Дата и время", 3),
         ("s:tray", "context-tray", "Системный трей", 3),
-        ("s:lang", "context-language", "Язык и раскладка", 3),
+        ("s:lang", "context-language", "Язык и раскладка", 4),
         ("s:hub", "context-hub", "Быстрый доступ", 4),
         ("s:notices", "context-notices", "Уведомления", 3),
         ("m:pill", "context-media", "Музыка и видео", 4),
@@ -551,7 +594,8 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
                     let by =
                         p.rect().y + (l.pad + r.y + r.h * 0.5) * p.h / (l.ui.height + 2. * l.pad);
                     ok &= bar.target(bx, by).is_some_and(|t| t.id == b.id);
-                    if (id == "s:speaker" && i == 3) || (id.is_empty() && i == 2) {
+                    if (matches!(id, "s:speaker" | "s:lang") && i == 3) || (id.is_empty() && i == 2)
+                    {
                         hit = Some((bx, by))
                     }
                 }
@@ -562,7 +606,9 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
                     bar.mouse_down(bx, by, 0);
                     bar.mouse_up(bx, by, 0);
                     settle(bar)?;
-                    ok &= if id == "s:speaker" {
+                    ok &= if id == "s:lang" {
+                        bar.page == "arrange"
+                    } else if id == "s:speaker" {
                         bar.page == "outputs"
                     } else {
                         bar.page == "look"
@@ -634,7 +680,7 @@ fn exercise_context(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Val
 fn exercise_icons(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Value>) -> Result<()> {
     let original = bar.screen;
     let config = bar.cfg.clone();
-    bar.cfg.order = ["apps", "music", "controls", "date"].map(str::to_owned);
+    bar.cfg.order = default_order();
     bar.cfg.glass = true;
     bar.cfg.glass_level = 2;
     bar.cfg.islands = false;
@@ -765,7 +811,7 @@ fn exercise_icons(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Value
 fn exercise_interruptions(bar: &mut Bar) -> Result<Vec<serde_json::Value>> {
     let saved = (bar.cfg.clone(), bar.screen);
     let mut reports = vec![];
-    bar.cfg.order = ["apps", "music", "controls", "date"].map(String::from);
+    bar.cfg.order = default_order();
     bar.cfg.accent = 7;
     bar.cfg.glass_level = 2;
     bar.cfg.motion = true;
@@ -899,7 +945,7 @@ fn record_offline_walkthrough() {
     bar.apps.demo_catalogue();
     bar.cfg.wallpaper_palette = 3;
     bar.cfg.live_desktop = true;
-    bar.cfg.order = ["apps", "music", "controls", "date"].map(String::from);
+    bar.cfg.order = default_order();
     bar.lang = crate::i18n::pick("RU", "EN", "中").into();
     bar.sound.preview_music(false);
     bar.reset_screen(screen).unwrap();
@@ -960,8 +1006,11 @@ fn record_offline_walkthrough() {
         cues.push(serde_json::json!({"action":command,"start":index}));
         if command == "pin" {
             let (id, x, y) = icon_points(&bar, "a:g:")[10].clone();
-            let p = bar.shown[APPS];
-            let l = bar.layers[APPS].as_ref().unwrap();
+            let (l, p) = if bar.centered_apps() {
+                bar.menu.as_ref().map(|(layer, p)| (layer, *p)).unwrap()
+            } else {
+                (bar.layers[APPS].as_ref().unwrap(), bar.shown[APPS])
+            };
             let dx = p.x
                 + (l.pad + crate::apps::GRID_PIN_X + 2. * crate::apps::STEP) * p.w
                     / (l.ui.width + 2. * l.pad);
@@ -1206,6 +1255,13 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     }
     let (w, h, bgra) = crate::desktop_menu::preview_folder()?;
     write(&dir, &format!("menu-explorer-{w}x{h}.bgra"), &bgra)?;
+    #[cfg(feature = "review")]
+    {
+        let (w, h, bgra) = crate::file_preview::preview()?;
+        write(&dir, &format!("file-peek-{w}x{h}.bgra"), &bgra)?;
+        let (w, h, bgra) = crate::shelf::preview()?;
+        write(&dir, &format!("shelf-{w}x{h}.bgra"), &bgra)?;
+    }
     let gallery = crate::pointers::gallery(128);
     write(&dir, "pointers.bgra", &gallery.bgra)?;
     let screen = Screen {
@@ -1216,6 +1272,8 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         ..Default::default()
     };
     let mut bar = Bar::new(HWND::default(), screen, data, true, false)?;
+    #[cfg(feature = "review")]
+    crate::wave::review::frames(&mut bar, &dir)?;
     bar.apps.demo_catalogue();
     bar.lang = crate::i18n::pick("RU", "EN", "中").into();
     bar.reset_screen(screen)?;
@@ -1329,6 +1387,8 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     settle(&mut bar)?;
     for page in [
         "launcher",
+        "arrange",
+        "clips",
         "music",
         "controls",
         "clock",
@@ -1340,6 +1400,8 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         "gallery",
         "spaces",
         "taskbar",
+        "dock",
+        "wave",
         "system_tools",
         "calendar",
         "calc",
@@ -1579,6 +1641,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     }
     sizing::exercise(&mut bar, &dir, &mut actions)?;
     colors::exercise(&mut bar, &dir, &mut actions)?;
+    wave::exercise(&mut bar, &dir, &mut actions)?;
     experience::exercise(&mut bar, &dir, &mut actions)?;
     exercise_panels(&mut bar, &dir, &mut actions)?;
     exercise_icons(&mut bar, &dir, &mut actions)?;
@@ -1590,7 +1653,11 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     settle(&mut bar)?;
     save(&bar, &dir, "browser-pill")?;
     let quick = bar.pip.quick().map(|p| p.label()).unwrap_or_default();
-    let mut good = !quick.is_empty()
+    let mini_bars = |bar: &Bar| {
+        bar.layers[MUSIC].as_ref().map_or(0, |l| l.ui.ops.iter().filter(|op| matches!(op,crate::ui::Draw::Box(r,..) if r.x>=222. && r.x<240. && (r.w-2.7).abs()<0.01)).count())
+    };
+    let mut good = mini_bars(&bar) == 4
+        && !quick.is_empty()
         && bar.layers[MUSIC]
             .as_ref()
             .is_some_and(|l| l.ui.hits.iter().any(|b| b.id == quick));
@@ -1598,6 +1665,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
     bar.dirty(MUSIC);
     settle(&mut bar)?;
     save(&bar, &dir, "browser-hover")?;
+    good &= mini_bars(&bar) == 0;
     if let Some(l) = &bar.layers[MUSIC] {
         let hits = &l.ui.hits;
         good &= ["m:prev", "m:toggle", "m:next", &quick]

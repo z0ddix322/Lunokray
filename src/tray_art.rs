@@ -467,6 +467,8 @@ pub(crate) fn icons(names: &[String]) -> Vec<Artwork> {
                     | "bluetooth"
                     | "беспроводные устройства bluetooth"
                     | "устройство bluetooth"
+                    | "蓝牙设备"
+                    | "藍牙裝置"
             ) {
                 let icon = factory.as_ref().and_then(bluetooth).or_else(|| {
                     matched(&entries, name, |entry| {

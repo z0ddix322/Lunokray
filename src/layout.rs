@@ -1,11 +1,48 @@
 use crate::{sizing::Sizes, ui::Rect};
 use std::time::{Duration, Instant};
-pub const N: usize = 4;
+/// Four material families, ten independently draggable surfaces. Keep the
+/// original family indices stable for existing colours, menu styles and pins.
+pub const FAMILIES: usize = 4;
+pub const N: usize = 10;
+pub type Mask = u16;
+pub const STRIP: Mask = (1 << N) - 1;
+pub const OVERLAY: Mask = 1 << N;
+pub const SYSTEM: Mask = (STRIP & !((1 << FAMILIES) - 1)) | (1 << CONTROL);
+pub const ALL_LAYERS: Mask = STRIP | OVERLAY | (OVERLAY << 1);
 pub const APPS: usize = 0;
 pub const MUSIC: usize = 1;
 pub const CONTROL: usize = 2;
 pub const DATE: usize = 3;
-pub const IDS: [&str; 4] = ["apps", "music", "controls", "date"];
+pub const SOUND: usize = 4;
+pub const LANG: usize = 5;
+pub const POWER: usize = 6;
+pub const TRAY: usize = 7;
+pub const TODAY: usize = 8;
+pub const ALERTS: usize = 9;
+pub const IDS: [&str; N] = [
+    "apps", "music", "controls", "date", "sound", "input", "power", "tray", "today", "alerts",
+];
+pub const STANDARD: [usize; N] = [
+    APPS, MUSIC, TRAY, CONTROL, SOUND, LANG, POWER, TODAY, ALERTS, DATE,
+];
+pub const fn family(slot: usize) -> usize {
+    if slot >= FAMILIES && slot < N {
+        CONTROL
+    } else {
+        slot
+    }
+}
+pub fn default_order() -> [String; N] {
+    STANDARD.map(|slot| IDS[slot].to_owned())
+}
+pub const fn present(slot: usize, music: bool, islands: bool, portable: bool) -> bool {
+    match slot {
+        MUSIC => music,
+        TRAY | TODAY | ALERTS => !islands,
+        POWER => islands && portable,
+        _ => true,
+    }
+}
 pub const HEIGHT: f32 = 44.0;
 pub const MARGIN: f32 = 16.0;
 pub const MS: u64 = 224;
@@ -17,7 +54,8 @@ pub fn slot(page: &str) -> usize {
         "pip" => MUSIC,
         "controls" | "quick_power" | "links" | "themes" | "notices" | "notices_access" | "look"
         | "gallery" | "sizes" | "colors" | "spaces" | "personal" | "pointers" | "hotkeys"
-        | "outputs" | "tray" | "style" | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
+        | "outputs" | "tray" | "style" | "wallfiles" | "taskbar" | "system_tools" | "dock"
+        | "wave" | "clips" | "arrange" => CONTROL,
         _ => APPS,
     }
 }
@@ -39,9 +77,11 @@ pub fn body(page: &str) -> (f32, f32) {
         "notices_access" => (390., 513.),
         "quick_power" => (350., 425.),
         "links" => (350., 386.),
-        "look" => (360., 620.),
+        "look" => (360., 680.),
         "sizes" | "colors" => crate::sizing::BODY,
         "taskbar" => (384., 552.),
+        "dock" => (384., 574.),
+        "wave" => (384., 610.),
         "system_tools" => (384., 486.),
         "style" => (392., 533.),
         "wallfiles" => (392., 490.),
@@ -52,6 +92,8 @@ pub fn body(page: &str) -> (f32, f32) {
         "calc" => (312., 460.),
         "music" => (348., 494.),
         "hub" => (390., 410.),
+        "clips" => (416., 535.),
+        "arrange" => (432., 658.),
         _ => (0., 0.),
     }
 }
@@ -71,13 +113,14 @@ impl Place {
     // Quantise only final destinations. Animated positions stay continuous.
     pub fn aligned(mut self, dpi: f32) -> Self {
         let snap = |v: f32| (v * dpi).round() / dpi;
+        let right = snap(self.x + self.w);
         self.x = snap(self.x);
-        self.w = snap(self.w);
+        self.w = (right - self.x).max(0.);
         self.h = snap(self.h);
         self.bottom = snap(self.bottom);
         self
     }
-    fn mix(self, b: Self, p: f32) -> Self {
+    pub(crate) fn mix(self, b: Self, p: f32) -> Self {
         if p >= 1.0 {
             return b;
         }
@@ -100,65 +143,109 @@ pub type Row = [Place; N];
 pub struct Geometry {
     pub left: bool,
     pub screen: (f32, f32),
-    pub widths: [f32; 4],
+    pub widths: [f32; N],
     pub bottom: f32,
     pub islands: bool,
     pub sizes: Sizes,
     pub flat: bool,
-    pub order: [usize; 4],
+    pub order: [usize; N],
+    pub top: [bool; N],
+    pub groups: crate::clusters::Groups,
     pub music: bool,
     pub active: Option<(usize, (f32, f32))>,
     pub reserve: f32,
 }
 impl Geometry {
-    /// Physical pixels reserved per display. Expanded content, editing a
-    /// menu and hiding for a fullscreen window never move other windows.
-    pub(crate) fn work_depth(mut self, screen: crate::shell::Screen, overlay: bool) -> i32 {
+    /// Reserve each rail from the idle row only. Menu animations and an
+    /// already-modified work area cannot add more depth on the next pass.
+    pub(crate) fn depth(mut self, screen: crate::shell::Screen, overlay: bool, top: bool) -> i32 {
         if overlay {
             return 0;
         }
         self.screen = screen.logical();
         self.active = None;
         self.reserve = 0.;
-        let idle = self.row()[APPS].aligned(screen.dpi);
-        let top = idle.bottom - idle.h;
-        let (_, canvas, _, _) = screen.canvas();
-        canvas - (top * screen.dpi).round() as i32 + (4. * screen.dpi).ceil() as i32
+        let mut depth = 0;
+        for (i, p) in self.row().into_iter().enumerate() {
+            if self.top[i] != top || p.alpha < 0.5 {
+                continue;
+            }
+            let p = p.aligned(screen.dpi);
+            let d = if top {
+                (p.bottom * screen.dpi).round() as i32
+            } else {
+                screen.canvas().1 - (p.rect().y * screen.dpi).round() as i32
+            };
+            depth = depth.max(d + (4. * screen.dpi).ceil() as i32);
+        }
+        depth
+    }
+    pub(crate) fn work_depth(self, screen: crate::shell::Screen, overlay: bool) -> i32 {
+        self.depth(screen, overlay, false)
     }
     pub fn row(self) -> Row {
+        let mut row = Row::default();
+        for top in [false, true] {
+            if self.top.contains(&top) {
+                self.rail(&mut row, top);
+            }
+        }
+        row
+    }
+    fn rail(self, out: &mut Row, top: bool) {
         let (width, height) = self.screen;
-        let mut out = [Place::default(); 4];
-        let active = self.active.map(|a| a.0);
+        let active = self.active.filter(|(i, _)| self.top[*i] == top);
+        let picked = active.map(|a| a.0);
         let mut s = self.sizes.scale(self.islands, self.reserve);
         let space = (width - 22.).max(1.);
         let gap = (self.sizes.gap as f32).min(space * 0.04);
-        let shown = |i: usize| i != MUSIC || self.music || active == Some(i);
-        let n = self.order.iter().filter(|&&i| shown(i)).count();
-        let gaps = gap * (n - 1) as f32;
+        let shown = |i: usize| {
+            self.widths[i] > 0. && (i != MUSIC || self.music)
+                || self.active.is_some_and(|(a, _)| a == i)
+        };
+        let partition = |i: usize| self.top[i] == top && shown(i);
+        // Reserve gutters only at the two ends of a joined run. A page
+        // temporarily opens a seam, without overwriting the user's layout.
+        let mut before = [0.; N];
+        let mut previous = None;
+        for i in self.order.into_iter().filter(|&i| partition(i)) {
+            if let Some(prev) = previous
+                && (Some(i) == picked || Some(prev) == picked || !self.groups.linked(prev, i))
+            {
+                before[i] = gap;
+            }
+            previous = Some(i);
+        }
+        let gaps: f32 = before.iter().sum();
         let need: f32 = self
             .order
             .iter()
-            .filter(|&&i| shown(i) && Some(i) != active)
+            .filter(|&&i| partition(i) && Some(i) != picked)
             .map(|&i| self.widths[i])
             .sum();
-        let (pw, ph) = if let Some((_, (w, h))) = self.active {
-            (w + 2. * MARGIN, h + 2. * MARGIN)
+        let (pw, ph) = active.map_or((0., 0.), |(_, (w, h))| (w + 2. * MARGIN, h + 2. * MARGIN));
+        let opposite = if self.order.iter().any(|&i| self.top[i] != top && shown(i)) {
+            self.bottom + HEIGHT * s + 5.
         } else {
-            (0., 0.)
+            0.
         };
         let z = if pw > 0. {
             self.sizes
                 .menu_scale()
                 .min(space / pw)
-                .min((height - 18. - self.bottom).max(1.) / ph)
+                .min((height - 18. - self.bottom - opposite).max(1.) / ph)
         } else {
-            1.0
+            1.
         };
         let fits = need * s + gaps + pw * z <= space;
         let single = !fits && active.is_some() && (space - gaps - pw * z) < need * 0.73;
         if single {
-            // Keep the disappearing blocks on-screen throughout the transition.
-            let idle: f32 = self.widths.iter().sum();
+            let idle: f32 = self
+                .order
+                .iter()
+                .filter(|&&i| partition(i))
+                .map(|&i| self.widths[i])
+                .sum();
             s = s.min((space - gaps) / idle.max(1.));
         } else if !fits {
             s = s.min((space - gaps - pw * z).max(1.) / need.max(1.));
@@ -174,7 +261,10 @@ impl Geometry {
             ((width - total) * 0.5).round()
         };
         for i in self.order {
-            let expanded = Some(i) == active;
+            if self.top[i] != top {
+                continue;
+            }
+            let expanded = Some(i) == picked;
             let visible = shown(i) && (!single || expanded);
             let (w, h) = if expanded {
                 (pw * z, ph * z)
@@ -188,6 +278,9 @@ impl Geometry {
             } else {
                 22.
             };
+            if visible && !single {
+                x += before[i];
+            }
             let lx = if visible {
                 x
             } else {
@@ -195,17 +288,24 @@ impl Geometry {
             };
             out[i] = Place {
                 x: lx.round(),
-                bottom: height - self.bottom,
-                w: w.round(),
+                bottom: if top {
+                    self.bottom + h.round()
+                } else {
+                    height - self.bottom
+                },
+                w: if visible {
+                    (lx + w).round() - lx.round()
+                } else {
+                    w.round()
+                },
                 h: h.round(),
                 r: r * if expanded { z } else { s },
                 alpha: if visible { 1. } else { 0. },
             };
             if visible {
-                x += w + gap;
+                x += w;
             }
         }
-        out
     }
 }
 pub struct Motion {
@@ -257,7 +357,11 @@ impl Motion {
                 if to.h > 100. && growth > 0. && to.alpha > 0.9 {
                     let headroom = (to.bottom - to.h - 2.).max(0.);
                     let amplitude = growth.min(headroom / 0.032);
-                    pos.h += amplitude * bump;
+                    let extra = amplitude * bump;
+                    if (to.rect().y - self.from[i].rect().y).abs() < 0.02 {
+                        pos.bottom += extra;
+                    }
+                    pos.h += extra;
                 }
             }
         }
@@ -286,12 +390,14 @@ mod tests {
         Geometry {
             left: false,
             screen: (1920., 600.),
-            widths: [464., 254., 165., 118.],
+            widths: [464., 254., 165., 118., 0., 0., 0., 0., 0., 0.],
             bottom: 4.,
             islands: false,
             sizes: Sizes::default(),
             flat: false,
-            order: [0, 1, 2, 3],
+            order: STANDARD,
+            top: [false; N],
+            groups: crate::clusters::Groups::SEPARATE,
             music: true,
             active: None,
             reserve: 48.,
@@ -310,6 +416,7 @@ mod tests {
             height: 1080,
             dpi: 1.,
             reserved: 48.,
+            reserved_top: 0.,
         };
         assert_eq!(layout.work_depth(display, false), 66);
         for dpi in [1., 1.25, 1.5, 2., 3.] {
@@ -371,7 +478,7 @@ mod tests {
                     }
                     assert_eq!(p.bottom, 596.);
                     assert!(p.x >= 0. && p.rect().y >= 0. && p.x + p.w <= 1920.);
-                    if i > 0 {
+                    if i > 0 && p.alpha > 0.5 && r[i - 1].alpha > 0.5 {
                         assert!((p.x - r[i - 1].x - r[i - 1].w) >= 5.98);
                     }
                 }
@@ -414,7 +521,9 @@ mod tests {
                 geometry.screen = (w, h);
                 geometry.sizes.panel = 150;
                 geometry.sizes.menus = 125;
-                geometry.order = [DATE, CONTROL, MUSIC, APPS];
+                geometry.order = [
+                    DATE, CONTROL, MUSIC, APPS, SOUND, LANG, POWER, TRAY, TODAY, ALERTS,
+                ];
                 let from = geometry.row();
                 geometry.active = Some((i, body(page)));
                 let to = geometry.row();

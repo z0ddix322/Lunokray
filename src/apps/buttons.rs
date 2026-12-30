@@ -7,12 +7,17 @@ const LABEL_SPACE: f32 = 91.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Button {
     group: usize,
+    end: usize,
+    folder: Option<u64>,
     window: Option<usize>,
     x: f32,
     width: f32,
 }
 impl Button {
     fn id(self, groups: &[Group]) -> String {
+        if let Some(id) = self.folder {
+            return format!("a:t:f{id}");
+        }
         let g = &groups[self.group];
         let mut id = format!("a:t:{}", app_token(&g.app));
         if let Some(i) = self.window {
@@ -37,7 +42,7 @@ impl Line {
                 || {
                     self.items
                         .get(self.count)
-                        .map_or_else(|| self.items.last().map_or(0, |b| b.group + 1), |b| b.group)
+                        .map_or_else(|| self.items.last().map_or(0, |b| b.end), |b| b.group)
                 },
                 |b| b.group,
             )
@@ -69,6 +74,12 @@ pub(super) fn token(id: &str) -> Option<(u64, Option<(isize, u32)>)> {
 }
 pub(super) struct SplitDrag {
     source: usize,
+    held: usize,
+    target: Option<usize>,
+    slides: Vec<super::reorder::Slide>,
+    header: bool,
+    over_header: bool,
+    cursor: f32,
     dest: Option<usize>,
     line: Line,
     bounds: Rect,
@@ -76,48 +87,134 @@ pub(super) struct SplitDrag {
     exchange: bool,
     ids: Vec<u64>,
 }
+impl SplitDrag {
+    /// Keep a folder and its visible children together when dragged across
+    /// another block. A drag inside a folder still reorders individual members.
+    fn retarget(&mut self, now: Instant) {
+        if self.slides.is_empty() {
+            return;
+        }
+        let visible = &self.line.items[..self.line.count];
+        let target = self.target.unwrap_or(self.held);
+        let within =
+            visible[self.held].end == visible[target].end && !self.header && !self.over_header;
+        let mut blocks: Vec<Vec<usize>> = vec![];
+        for (i, b) in visible.iter().enumerate() {
+            if !within
+                && i > 0
+                && visible[i - 1].end == b.end
+                && let Some(last) = blocks.last_mut()
+            {
+                last.push(i);
+            } else {
+                blocks.push(vec![i]);
+            }
+        }
+        let at = |i| blocks.iter().position(|v| v.contains(&i));
+        if let Some((source, dest)) = at(self.held).zip(at(target)) {
+            if self.exchange {
+                blocks.swap(source, dest);
+            } else {
+                let item = blocks.remove(source);
+                blocks.insert(dest, item);
+            }
+        }
+        for (dest, i) in blocks.into_iter().flatten().enumerate() {
+            self.slides[i].set(now, dest, true);
+        }
+    }
+}
 impl Apps {
     fn line(&self) -> Option<Line> {
-        if self.buttons == Buttons::Grouped {
+        self.line_for(&self.groups)
+    }
+    fn line_for(&self, groups: &[Group]) -> Option<Line> {
+        let folders = self.folders.any();
+        if self.buttons == Buttons::Grouped && !folders {
             return None;
         }
         let step = self.dock_size.step;
         let label = step + LABEL_SPACE;
-        let icons = self.groups.iter().filter(|g| g.windows.is_empty()).count();
-        let windows = self.groups.iter().map(|g| g.windows.len()).sum::<usize>();
-        if windows == 0
-            || (self.buttons == Buttons::Adaptive
-                && icons as f32 * step + windows as f32 * label > MAX_WIDTH)
-        {
+        // Project headers first. Hidden members consume neither a labelled
+        // window button nor an overflow slot. Window identities stay intact.
+        let mut cells = Vec::with_capacity(groups.len());
+        let mut windows = 0;
+        let mut previous = None;
+        let mut end = 0;
+        for (i, group) in groups.iter().enumerate() {
+            if let Some(id) = self.folders.owner(&group.app) {
+                if previous != Some(id) {
+                    end = i + groups[i..]
+                        .iter()
+                        .take_while(|g| self.folders.owner(&g.app) == Some(id))
+                        .count();
+                    cells.push(Button {
+                        group: i,
+                        end,
+                        folder: Some(id),
+                        window: None,
+                        x: 0.,
+                        width: step,
+                    });
+                }
+                previous = Some(id);
+                if !self.folders.open(id) {
+                    continue;
+                }
+            } else {
+                previous = None;
+                end = i + 1;
+            }
+            windows += group.windows.len();
+            cells.push(Button {
+                group: i,
+                end,
+                folder: None,
+                window: None,
+                x: 0.,
+                width: step,
+            });
+        }
+        let icons = cells
+            .iter()
+            .filter(|b| b.folder.is_some() || groups[b.group].windows.is_empty())
+            .count();
+        let labels = windows > 0
+            && (self.buttons == Buttons::Separate
+                || self.buttons == Buttons::Adaptive
+                    && icons as f32 * step + windows as f32 * label <= MAX_WIDTH);
+        if !labels && !folders {
             return None;
         }
-        let total = icons + windows;
-        // Even a button with its title elided needs a full icon cell. When
-        // the wider cells fill the row, reserve one cell for the overflow.
-        let capacity = MAX_VISIBLE.min((MAX_WIDTH / step) as usize);
+        let mut items = if labels {
+            let mut list = Vec::with_capacity(windows + icons);
+            for b in cells {
+                let windows = &groups[b.group].windows;
+                if b.folder.is_some() || windows.is_empty() {
+                    list.push(b);
+                } else {
+                    list.extend((0..windows.len()).map(|i| Button {
+                        window: Some(i),
+                        width: label,
+                        ..b
+                    }));
+                }
+            }
+            list
+        } else {
+            cells
+        };
+        let total = items.len();
+        let capacity = if labels {
+            MAX_VISIBLE.min((MAX_WIDTH / step) as usize)
+        } else {
+            MAX_VISIBLE
+        };
         let count = if total > capacity {
             capacity - 1
         } else {
             total
         };
-        let mut items = Vec::with_capacity(total);
-        for (index, g) in self.groups.iter().enumerate() {
-            if g.windows.is_empty() {
-                items.push(Button {
-                    group: index,
-                    window: None,
-                    x: 0.,
-                    width: step,
-                });
-            } else {
-                items.extend((0..g.windows.len()).map(|i| Button {
-                    group: index,
-                    window: Some(i),
-                    x: 0.,
-                    width: label,
-                }));
-            }
-        }
         let shown = items
             .iter()
             .take(count)
@@ -142,14 +239,27 @@ impl Apps {
             width: x + more as f32 * step,
         })
     }
-    pub(super) fn separate_width(&self) -> Option<f32> {
-        self.line().map(|l| l.width)
+    pub(super) fn all_members_visible(&self, id: u64) -> bool {
+        self.line().is_some_and(|line| {
+            line.items[..line.count]
+                .iter()
+                .any(|b| b.folder == Some(id))
+                && !line.items[line.count..]
+                    .iter()
+                    .any(|b| self.folders.owner(&self.groups[b.group].app) == Some(id))
+        })
+    }
+    pub(super) fn width_for(&self, groups: &[Group]) -> f32 {
+        self.line_for(groups).map_or_else(
+            || groups.len().min(MAX_VISIBLE) as f32 * self.dock_size.step,
+            |line| line.width,
+        )
     }
     /// A single app may use several button slots when grouping is off.
     pub(super) fn visible_groups(&self) -> usize {
         self.line().map_or_else(
             || strip_count(&self.groups),
-            |line| line.items[..line.count].last().map_or(0, |b| b.group + 1),
+            |line| line.items[..line.count].last().map_or(0, |b| b.end),
         )
     }
 
@@ -157,7 +267,35 @@ impl Apps {
         let Some(line) = self.line() else {
             return strip_count(&self.groups).saturating_sub(moved.len());
         };
-        let mut available = line.count.saturating_sub(moved.len());
+        let reserved = line
+            .items
+            .iter()
+            .filter(|b| moved.contains(&app_token(&self.groups[b.group].app)))
+            .count();
+        let mut available = line.count.saturating_sub(reserved);
+        if self.folders.any() {
+            let mut slot = 0;
+            for block in self.folder_blocks() {
+                let remaining = self.groups[block.clone()]
+                    .iter()
+                    .filter(|g| !moved.contains(&app_token(&g.app)))
+                    .count();
+                if remaining == 0 {
+                    continue;
+                }
+                let buttons = line
+                    .items
+                    .iter()
+                    .filter(|b| block.contains(&b.group))
+                    .count();
+                if buttons > available {
+                    break;
+                }
+                available -= buttons;
+                slot += remaining;
+            }
+            return slot;
+        }
         self.groups
             .iter()
             .filter(|g| !moved.contains(&app_token(&g.app)))
@@ -180,7 +318,15 @@ impl Apps {
         };
         for b in line.items.iter().skip(line.count) {
             let g = &self.groups[b.group];
-            let entry = if let Some(i) = b.window {
+            let entry = if let Some(id) = b.folder {
+                Entry::new(
+                    self.folders.title(id),
+                    "",
+                    "\u{e8b7}",
+                    None,
+                    Action::DockFolder(super::folders::Command::Show(id)),
+                )
+            } else if let Some(i) = b.window {
                 let w = &g.windows[i];
                 Entry::new(
                     &w.title,
@@ -196,15 +342,16 @@ impl Apps {
         }
         true
     }
-    pub(super) fn split_begin(&mut self, id: &str, r: Rect) -> bool {
+    pub(super) fn split_begin(&mut self, id: &str, r: Rect, motion: bool) -> bool {
         let Some(line) = self.line() else {
             return false;
         };
-        let Some(b) = line
+        let Some((held, b)) = line
             .items
             .iter()
             .take(line.count)
-            .find(|b| b.id(&self.groups) == id)
+            .enumerate()
+            .find(|(_, b)| b.id(&self.groups) == id)
         else {
             return true;
         };
@@ -213,8 +360,20 @@ impl Apps {
         }
         let scale = r.w / b.width;
         let bounds = Rect::new(r.x - b.x * scale, r.y, line.width * scale, r.h);
+        let slides = if motion && line.items[..line.count].iter().all(|b| b.window.is_none()) {
+            self.arrangement.begin_projected(line.count, Instant::now())
+        } else {
+            self.arrangement.invalidate();
+            vec![]
+        };
         self.split_drag = Some(SplitDrag {
             source: b.group,
+            held,
+            target: Some(held),
+            slides,
+            header: b.folder.is_some(),
+            over_header: b.folder.is_some(),
+            cursor: b.x + self.dock_size.step * 0.5,
             dest: Some(b.group),
             line,
             bounds,
@@ -224,64 +383,178 @@ impl Apps {
         });
         true
     }
+    pub(super) fn split_exchange(&mut self, exchange: bool) -> bool {
+        let Some(d) = &mut self.split_drag else {
+            return false;
+        };
+        let changed = d.exchange != exchange;
+        d.exchange = exchange;
+        if changed {
+            let now = Instant::now();
+            d.retarget(now);
+            self.arrangement.moving_slots(now);
+        }
+        changed
+    }
     pub(super) fn split_follow(&mut self, x: f32, y: f32, exchange: bool) -> bool {
         let Some(d) = &mut self.split_drag else {
             return false;
         };
+        let previous = (d.target, d.exchange);
         d.exchange = exchange;
+        let step = self.dock_size.step;
         let local = (x - d.bounds.x) / d.scale;
-        d.dest = if d.bounds.contains(x, y) {
+        d.cursor = local.clamp(step * 0.5, (d.line.width - step * 0.5).max(step * 0.5));
+        d.target = if d.bounds.contains(x, y) {
             d.line
                 .items
                 .iter()
                 .take(d.line.count)
-                .find(|b| local < b.x + b.width)
-                .map(|b| b.group)
+                .position(|b| local < b.x + b.width)
         } else {
             None
         };
+        let target = d.target.map(|i| d.line.items[i]);
+        d.dest = target.map(|b| b.group);
+        d.over_header = target.is_some_and(|b| b.folder.is_some());
+        if previous != (d.target, d.exchange) {
+            let now = Instant::now();
+            d.retarget(now);
+            self.arrangement.moving_slots(now);
+        }
+        let source = d.source;
+        let candidate = target.and_then(|b| {
+            let py = (y - d.bounds.y) / d.bounds.h;
+            let center = b.x + step * 0.5;
+            (!d.header
+                && !exchange
+                && (0.18..=0.82).contains(&py)
+                && ((center - local).abs() <= step * 0.265
+                    || (b.x + b.width * 0.5 - local).abs() <= step * 0.265))
+                .then_some((b.group, center))
+        });
+        self.folder_candidate(source, candidate);
         true
     }
     pub(super) fn split_finish(&mut self, commit: bool) -> Option<bool> {
         let d = self.split_drag.take()?;
+        if !self
+            .groups
+            .iter()
+            .map(|g| app_token(&g.app))
+            .eq(d.ids.iter().copied())
+        {
+            self.arrangement.invalidate();
+            return Some(true);
+        }
+        // Snapshot by stable hit identity. The old indices refer to the
+        // pre-drop strip and must never be reused after a block has moved.
+        let now = Instant::now();
+        let starts: HashMap<_, _> = d
+            .slides
+            .iter()
+            .enumerate()
+            .map(|(i, slide)| {
+                let from = if i == d.held {
+                    d.cursor / self.dock_size.step - 0.5
+                } else {
+                    slide.at(now)
+                };
+                (d.line.items[i].id(&self.groups), from)
+            })
+            .collect();
+        let mut saved = true;
         if commit
             && let Some(dst) = d.dest
             && dst != d.source
-            && self
-                .groups
-                .iter()
-                .map(|g| app_token(&g.app))
-                .eq(d.ids.iter().copied())
         {
-            let mut ids = d.ids;
-            if d.exchange {
-                ids.swap(d.source, dst)
+            if self.folders.any() {
+                saved =
+                    self.move_folder_block(d.source, dst, d.exchange, d.header || d.over_header);
             } else {
-                let key = ids.remove(d.source);
-                ids.insert(dst, key);
+                let mut ids = d.ids;
+                if d.exchange {
+                    ids.swap(d.source, dst)
+                } else {
+                    let key = ids.remove(d.source);
+                    ids.insert(dst, key);
+                }
+                saved = self.position_pins(&ids);
             }
-            return Some(self.position_pins(&ids));
         }
-        Some(true)
+        if !starts.is_empty()
+            && let Some(line) = self.line()
+            && let Some(from) = line.items[..line.count]
+                .iter()
+                .map(|b| starts.get(&b.id(&self.groups)).copied())
+                .collect::<Option<Vec<_>>>()
+        {
+            self.arrangement.settle_projected(&from, Instant::now());
+        }
+        Some(saved)
     }
-    pub(super) fn draw_separate(&self, ui: &mut Ui, primary: bool) -> bool {
+    pub(super) fn draw_separate(&mut self, ui: &mut Ui, frame: Option<Instant>) -> bool {
+        let primary = frame.is_some();
+        let now = frame.unwrap_or_else(Instant::now);
         let Some(line) = self.line() else {
             return false;
         };
         let size = self.dock_size;
-        for b in line.items.iter().take(line.count) {
+        let visible = &line.items[..line.count];
+        let hovered = ui
+            .hover
+            .starts_with("a:t:")
+            .then(|| {
+                visible.iter().enumerate().find_map(|(i, b)| {
+                    (b.id(&self.groups) == ui.hover).then_some((i, b.x, b.width))
+                })
+            })
+            .flatten();
+        self.update_dock_motion(ui, primary, hovered, line.count < line.items.len());
+        let zoom = size.zoom(self.dock_lens.is_some());
+        for (i, b) in visible.iter().enumerate() {
             let g = &self.groups[b.group];
             let w = b.window.map(|i| &g.windows[i]);
-            let (x, width) = (b.x, b.width);
+            let width = b.width;
+            let x = if primary && ui.motion {
+                self.split_drag
+                    .as_ref()
+                    .and_then(|d| d.slides.get(i))
+                    .map(|s| s.at(now))
+                    .or_else(|| self.arrangement.after_drop(i, now))
+                    .map_or(b.x, |value| value * size.step)
+            } else {
+                b.x
+            };
             let name = w.map_or(&g.app.name, |w| &w.title);
-            let active = w.is_some_and(|w| w.handle == self.front);
+            let active = w.map_or_else(
+                || g.windows.iter().any(|w| w.handle == self.front),
+                |w| w.handle == self.front,
+            );
+            let id = b.id(&self.groups);
+            let t = self.dock_progress(ui, primary, i, &id);
+            if primary
+                && self
+                    .split_drag
+                    .as_ref()
+                    .is_some_and(|d| d.held == i && !d.slides.is_empty())
+            {
+                ui.raw_hit(&id, b.x, 0., width, 44., name);
+                continue;
+            }
+            if let Some(group) = b.folder {
+                self.paint_folder(ui, group, (b.x, x), t);
+                continue;
+            }
             let dragging = primary
                 && self
                     .split_drag
                     .as_ref()
-                    .is_some_and(|d| d.dest == Some(b.group));
+                    .is_some_and(|d| d.dest == Some(b.group) && d.slides.is_empty());
             let (flash, badge) = self.attention.indicators(g);
-            if active || dragging || self.flash && flash {
+            // The underline and stronger title identify the front window.
+            // Keep the floating highlight as the only neutral button fill.
+            if dragging || self.flash && flash {
                 ui.rect(
                     x + 1.,
                     3.,
@@ -295,18 +568,16 @@ impl Apps {
                     },
                 );
             }
-            let id = b.id(&self.groups);
-            ui.raw_button(&id, x, 0., width, 44., 10., name);
-            let t = if self.split_drag.is_some() {
-                0.
-            } else {
-                self.strip_motion.progress(ui, &id)
-            };
+            ui.raw_hit(&id, b.x, 0., width, 44., name);
             let center = x + size.step * 0.5;
-            self.zoom_photo(ui, &g.app, (center, 21.), size.zoom(), t);
+            if self.folders.owner(&g.app).is_some() {
+                self.paint_member(ui, g, (x, width), t, now);
+            } else {
+                self.zoom_photo(ui, &g.app, (center, 21.), zoom, t);
+            }
             // Reserve enough room for the largest hover frame, keeping the
             // title still when the pointer enters a tightly spaced cell.
-            let mut title = (size.step - 1.).max((size.step + size.zoom().1) * 0.5 + 3.);
+            let mut title = (size.step - 1.).max((size.step + size.zoom(false).peak) * 0.5 + 3.);
             if self.badges && badge.is_some() {
                 title = title.max(size.badge_right() + 2.);
             }
@@ -330,8 +601,14 @@ impl Apps {
                 ui.rect(left, 1., 19., 14., 7., 0xfffb5268);
                 ui.center(left, 1., 19., 14., &text, 9., WHITE, 700);
             }
-            if w.is_some() {
-                let size = if active { 14. } else { 5. };
+            if !g.windows.is_empty() {
+                let size = if active {
+                    14.
+                } else if w.is_none() && g.windows.len() > 1 {
+                    8.
+                } else {
+                    5.
+                };
                 ui.rect(
                     center - size * 0.5,
                     38.5,
@@ -342,6 +619,31 @@ impl Apps {
                 );
             }
         }
+        if primary && let Some(d) = &self.split_drag {
+            // Labelled window buttons keep their titles and icons stationary;
+            // only the insertion marker and the hold ring move in that mode.
+            if !d.slides.is_empty()
+                && let Some(g) = self.groups.get(d.source)
+            {
+                let side = (size.icon + 4.).min(size.step - 3.).min(34.);
+                ui.rect(
+                    d.cursor - side / 2. - 1.,
+                    20. - side / 2.,
+                    side + 2.,
+                    side + 2.,
+                    10.,
+                    0xed353643,
+                );
+                if d.header
+                    && let Some(folder) = self.folders.owner(&g.app)
+                {
+                    self.folder_tile(ui, folder, d.cursor, 21., side);
+                } else {
+                    self.photo(ui, &g.app, d.cursor - side / 2., 21. - side / 2., side);
+                }
+            }
+            self.paint_folder_drag(ui, now);
+        }
         if line.count < line.items.len() {
             size.more(ui, line.width - size.step);
         }
@@ -349,6 +651,27 @@ impl Apps {
             Self::draw_marker(ui, line.marker(at), 0.);
         }
         true
+    }
+    /// Resolve a preview against actual hit cells. A collapsed folder may
+    /// bring a later app into view or hide a running app near the very front.
+    pub(super) fn preview_group(&self, id: &str) -> Option<&Group> {
+        let (key, window) = token(id)?;
+        let Some(line) = self.line() else {
+            return peek_group(&self.groups, id);
+        };
+        let mut matches = line.items[..line.count].iter().filter_map(|b| {
+            let group = &self.groups[b.group];
+            if b.folder.is_some() || group.windows.is_empty() || app_token(&group.app) != key {
+                return None;
+            }
+            let target = b.window.map(|i| {
+                let w = &group.windows[i];
+                (w.handle, w.pid)
+            });
+            (target == window).then_some(group)
+        });
+        let group = matches.next()?;
+        matches.next().is_none().then_some(group)
     }
     pub(super) fn one_window(&self, id: &str) -> Option<Window> {
         let (token, Some((h, pid))) = token(id)? else {
@@ -403,11 +726,11 @@ mod tests {
     #[test]
     fn labelled_buttons_keep_window_identity_and_fit() {
         for n in 1..40 {
-            let a = fixture(n);
+            let mut a = fixture(n);
             let l = a.line().unwrap();
             assert!(l.width <= MAX_WIDTH + 0.01);
             let mut ui = Ui::new(a.width(), 44., WHITE);
-            assert!(a.draw_separate(&mut ui, true));
+            assert!(a.draw_separate(&mut ui, Some(Instant::now())));
             for h in &ui.hits {
                 assert!(h.rect.x + h.rect.w <= ui.width + 0.01);
             }
@@ -469,6 +792,39 @@ mod tests {
     }
 
     #[test]
+    fn previews_follow_visible_folder_cells_and_labelled_overflow() {
+        let mut a = fixture(17);
+        let id = format!("a:t:{}", app_token(&a.groups[1].app));
+        assert!(a.preview_group(&format!("{id}:77:8")).is_some());
+        assert!(a.preview_group(&format!("{id}:93:8")).is_none());
+        assert!(a.preview_group(&id).is_none());
+        a.buttons = Buttons::Grouped;
+        a.preview_pins(MAX_VISIBLE + 1);
+        let front = a.pins[0].clone();
+        let hidden = a.pins[1].clone();
+        let last = a.pins[MAX_VISIBLE].clone();
+        for app in [&hidden, &last] {
+            for n in 0..2 {
+                a.windows.push(Window {
+                    handle: 10 + a.windows.len() as isize,
+                    pid: 7,
+                    title: format!("Window {n}"),
+                    exe: String::new(),
+                    model: app.model.clone(),
+                });
+            }
+        }
+        a.rebuild(false);
+        let hidden_id = format!("a:t:{}", app_token(&hidden));
+        let last_id = format!("a:t:{}", app_token(&last));
+        assert!(a.multiple_windows(&hidden_id));
+        assert!(!a.multiple_windows(&last_id));
+        assert!(a.put_in_folder(&hidden, &front));
+        assert!(!a.multiple_windows(&hidden_id));
+        assert!(a.multiple_windows(&last_id));
+    }
+
+    #[test]
     fn adaptive_buttons_fit_again_after_reducing_spacing() {
         let mut a = fixture(3);
         a.buttons = Buttons::Adaptive;
@@ -479,7 +835,7 @@ mod tests {
         let line = a.line().unwrap();
         let b = line.items[1];
         let id = b.id(&a.groups);
-        assert!(a.split_begin(&id, Rect::new(b.x, 0., b.width, 44.)));
+        assert!(a.split_begin(&id, Rect::new(b.x, 0., b.width, 44.), true));
         assert!(a.drag_active());
         a.set_dock_sizes(18, 5);
         assert!(!a.drag_active());

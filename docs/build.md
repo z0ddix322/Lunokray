@@ -1,4 +1,4 @@
-# Build and test Lunokray 2.10.8
+# Build and test Lunokray 2.12.0
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md) · [Privacy](privacy.md)
 
@@ -16,7 +16,7 @@ cargo build --release --locked -j 1
 
 Check that the reported host is `x86_64-pc-windows-gnu`. With Cargo's default target directory, the release binary is `target\release\Lunokray.exe`. If you use an explicit Cargo target, look under the matching target triple. The lockfile pins dependency versions. Add `--offline` if the required dependencies are already cached.
 
-The release ZIP contains `Lunokray.exe`, this repository's `docs/guide.md` renamed to `Guide.md`, and `THIRD-PARTY-NOTICES.txt` at the archive root. The `media` folder contains the guide illustrations. The executable is also distributed separately. Leave the optional `review` feature off for release builds.
+The release ZIP contains `Lunokray.exe`, `Guide.md`, `privacy.md`, `LICENSE` and `THIRD-PARTY-NOTICES.txt` at the archive root. The `media` folder contains the guide illustrations. The bundled privacy page links to the tagged source on GitHub. The executable is also distributed separately. Leave the optional `review` feature off for release builds.
 
 ## Check the source
 
@@ -27,6 +27,31 @@ cargo test --locked --all-features -j 1 -- --test-threads=1
 ```
 
 Some tests need a Windows desktop and Media Foundation. The ten-second `tests/fixtures/motion.mp4` fixture contains a moving colored square and silence. Read each ignored test's requirements before running it individually. These tests can require specific hardware, test apps or local fixtures.
+
+## Check the 2.12 interactions
+
+These optional tests render a disposable panel. They use a synthetic application catalogue, tray, sample text and notifications. They do not need a capture of your desktop. Each test expects a new output directory.
+
+```powershell
+$env:LUNOKRAY_PREVIEW_LANGUAGE = 'ru'
+$env:LUNOKRAY_REVIEW_COMPACT = '1'
+foreach ($case in 'verify::edition::walkthrough', 'verify::edition::retained_motion', 'verify::render_ui_regression') {
+    $env:LUNOKRAY_PREVIEW_DIR = Join-Path $env:TEMP ("Lunokray-check-" + [guid]::NewGuid())
+    cargo test --locked --jobs 1 -- $case --exact --ignored --nocapture --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw "Failed $case" }
+}
+```
+
+The walkthrough exercises drag, group editing, both launcher modes, the split layout, clipboard controls, tray visibility and all six notification positions. The motion test compares retained frames against full redraws at five display scales. Set the preview language to `en` or `zh` for the other interface languages.
+
+The optional video walkthrough uses a local copy of FFmpeg with libx264. It streams synthetic frames to the encoder and produces a silent MP4. Choose `en`, `ru` or `zh-CN` to match captions and interface language. Set `LUNOKRAY_GUIDE_SCALE` to `2` or `3` for a higher-resolution render with the same layout. For editing, set `LUNOKRAY_GUIDE_LAYER` to `1` to export a transparent QuickTime Animation layer with premultiplied alpha instead.
+
+```powershell
+$env:LUNOKRAY_PREVIEW_LANGUAGE = 'en'
+$env:LUNOKRAY_PREVIEW_DIR = Join-Path $env:TEMP ("Lunokray-video-" + [guid]::NewGuid())
+$env:LUNOKRAY_GUIDE_FFMPEG = (Get-Command ffmpeg -CommandType Application | Select-Object -First 1).Source
+cargo test --locked --jobs 1 -- verify::reel::walkthrough_video --exact --ignored --nocapture --test-threads=1
+```
 
 ## Render sample menus without replacing the taskbar
 
@@ -75,6 +100,7 @@ The `--check-ui` check creates temporary windows on a separate noninteractive Wi
 
 | Area | Files |
 | --- | --- |
+| Rails, joins, input language and placement editor | `src/clusters.rs`, `src/arrangement/controls.rs`, `src/islands.rs`, `src/graphics/joins.rs` |
 | Startup, recovery and multiple displays | `src/main.rs`, `src/shell.rs`, `src/displays.rs` |
 | Launcher, pins, app menus, file drops and icon order | `src/apps.rs`, `src/apps/`, `src/drop_target.rs`, `src/displays/drops.rs` |
 | Hotkeys, focus, taskbar controls and tray | `src/keys.rs`, `src/taskbar/`, `src/tray/` |

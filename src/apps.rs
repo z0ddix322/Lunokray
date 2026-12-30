@@ -6,15 +6,19 @@ mod context;
 mod dock_keys;
 mod file_results;
 mod filesearch;
+mod folders;
 mod labels;
+mod lens;
 mod native_pins;
+mod pending;
 mod pins;
 mod recent;
 mod reorder;
+mod screens;
 mod shortcuts;
 #[path = "workspaces/catalog.rs"]
 pub(crate) mod workspace_catalog;
-use crate::ui::{Cmd, Event, GREY, Image, Kind, Ui, WHITE};
+use crate::ui::{Cmd, Event, GREY, IconZoom, Image, Kind, Ui, WHITE};
 use context::{FileCommand, WindowCommand};
 pub(crate) use labels::window_labels;
 use pins::{Book, Insert};
@@ -52,15 +56,25 @@ impl DockSize {
             step: (icon + f32::from(spacing.clamp(5, 20))).max(28.),
         }
     }
-    fn zoom(self) -> (f32, f32) {
-        // Leave the bottom edge of the 44-unit row clear for running indicators.
-        (self.icon, (self.icon + 3.).min(33.))
+    fn zoom(self, lens: bool) -> IconZoom {
+        // Even two full peaks leave three logical pixels between images.
+        // At the highest lift the bottom edge stays above the status marks.
+        let (peak, lift) = if lens {
+            ((self.icon * 1.2).min(self.step - 3.).min(34.8), 1.5)
+        } else {
+            ((self.icon + 3.).min(33.), 0.)
+        };
+        IconZoom {
+            rest: self.icon,
+            peak,
+            lift,
+        }
     }
     fn badge_right(self) -> f32 {
         ((self.step + self.icon) * 0.5 + 5.5).min(self.step)
     }
     fn more(self, ui: &mut Ui, x: f32) {
-        ui.button("a:more", x, 0., self.step, 44., 10., "Ещё приложения");
+        ui.hit("a:more", x, 0., self.step, 44., "Ещё приложения");
         let size = (19. * self.icon / 26.).clamp(16., 23.);
         ui.icon(x, 0., self.step, 44., "\u{e712}", size, WHITE);
     }
@@ -1118,6 +1132,7 @@ enum Action {
     SetPin(bool),
     ShiftIcon(i32),
     ShowInDock,
+    DockFolder(folders::Command),
 }
 
 #[derive(Clone)]
@@ -1272,6 +1287,8 @@ pub struct Apps {
     split_drag: Option<buttons::SplitDrag>,
     pub(crate) flash: bool,
     arrangement: reorder::Arrangement,
+    folders: folders::Folders,
+    pending: pending::Pending,
     pub(crate) window_fx: crate::window_fx::Controller,
     workers: Workers,
     profile: PathBuf,
@@ -1289,9 +1306,12 @@ pub struct Apps {
     press_front: Option<(isize, Instant)>,
     minimized: Option<(String, isize, u32, Instant)>,
     groups: Vec<Group>,
+    screens: screens::Projections,
     library: Vec<App>,
     images: HashMap<String, Option<Image>>,
     strip_motion: Animation,
+    dock_highlight: lens::Highlight,
+    dock_lens: Option<lens::Lens>,
     grid_motion: Animation,
     grid_keys: bool,
     last_hover: String,
@@ -1383,7 +1403,11 @@ impl Apps {
         let profile = data.join("app-pins.json");
         let book = Book::read(&profile);
         let workers = Workers::new(&profile);
-        Self::with_workers(profile, Some(book), workers)
+        let mut apps = Self::with_workers(profile, Some(book), workers);
+        if apps.folders.any() {
+            apps.rebuild(true);
+        }
+        apps
     }
 
     fn with_workers(profile: PathBuf, saved: Option<Book>, workers: Workers) -> Self {
@@ -1397,6 +1421,8 @@ impl Apps {
             split_drag: None,
             flash: true,
             arrangement: reorder::Arrangement::load(&profile),
+            folders: folders::Folders::load(&profile),
+            pending: Default::default(),
             window_fx: Default::default(),
             profile,
             book: saved.unwrap_or_default(),
@@ -1413,9 +1439,12 @@ impl Apps {
             press_front: None,
             minimized: None,
             groups: vec![],
+            screens: Default::default(),
             library: vec![],
             images: HashMap::new(),
             strip_motion: Animation::default(),
+            dock_highlight: lens::Highlight::default(),
+            dock_lens: Some(lens::Lens::default()),
             grid_motion: Animation::default(),
             grid_keys: false,
             last_hover: String::new(),
@@ -1436,6 +1465,7 @@ impl Apps {
     pub fn set_interactive(&mut self, yes: bool) {
         self.interactive = yes;
         if !yes {
+            self.pending = Default::default();
             self.stop_search();
             self.press_front = None;
             self.minimized = None;
@@ -1455,7 +1485,8 @@ impl Apps {
         let mut dirty = self.poll_recent()
             | self.strip_motion.running()
             | self.grid_motion.running()
-            | self.arrangement.animating(Instant::now());
+            | self.arrangement.animating(Instant::now())
+            | self.folder_animation();
         let mut changed_library = false;
         while let Ok(update) = self.workers.rx.try_recv() {
             match update {
@@ -1542,7 +1573,12 @@ impl Apps {
                 w.model.clone(),
             );
         }
-        let entries = || self.pins.iter().chain(&self.catalog);
+        let entries = || {
+            self.pins
+                .iter()
+                .chain(&self.catalog)
+                .chain(&self.folders.shortcuts)
+        };
         if !w.model.is_empty() {
             let key = w.model.to_lowercase();
             if let Some(app) = entries().find(|a| a.key == key) {
@@ -1569,9 +1605,14 @@ impl Apps {
     }
 
     fn rebuild(&mut self, catalog_changed: bool) {
+        if catalog_changed {
+            self.folders
+                .resolve(&self.pins, &self.catalog, &self.imported, &self.profile);
+        }
         let mut new: Vec<Group> = self
             .pins
             .iter()
+            .chain(&self.folders.shortcuts)
             .map(|a| Group {
                 app: a.clone(),
                 windows: Vec::new(),
@@ -1590,8 +1631,15 @@ impl Apps {
         }
         // Preserve the automatic window order first, then apply the saved
         // layout. Closing an unpinned app never turns it into a shortcut.
-        self.arrangement.dock(&mut new, self.pins.len());
+        self.arrangement
+            .dock(&mut new, self.pins.len() + self.folders.shortcuts.len());
+        self.folders.pack(&mut new);
+        self.pending.observe(&new, Instant::now());
+        let all_changed = self
+            .screens
+            .populate(&mut new, &self.pins, &self.folders.shortcuts);
         let changed = catalog_changed
+            || all_changed
             || new.len() != self.groups.len()
             || new
                 .iter()
@@ -1599,6 +1647,7 @@ impl Apps {
                 .any(|(n, o)| n.app != o.app || n.windows.is_empty() != o.windows.is_empty());
         self.groups = new;
         if changed {
+            self.folders.cancel_drag();
             self.arrangement.invalidate();
             self.drag_pin = None;
             self.split_drag = None;
@@ -1618,7 +1667,8 @@ impl Apps {
                     .retain(|key, _| self.library.iter().any(|a| a.launch == *key));
             }
             for app in self
-                .groups
+                .screens
+                .all_or(&self.groups)
                 .iter()
                 .map(|g| &g.app)
                 .chain(self.library.iter().take(GRID_PAGE))
@@ -1638,7 +1688,13 @@ impl Apps {
         let mut registered = HashSet::new();
         let mut direct = HashSet::new();
         let mut library = Vec::new();
-        let mut running = self.groups.iter().map(|g| &g.app).collect::<Vec<_>>();
+        let mut running = self
+            .screens
+            .all_or(&self.groups)
+            .iter()
+            .filter(|g| !g.windows.is_empty() || self.folders.owner(&g.app).is_none())
+            .map(|g| &g.app)
+            .collect::<Vec<_>>();
         self.arrangement.native(&mut running);
         for a in self.pins.iter().chain(running).chain(rest) {
             if !a.can_launch() || !seen.insert(a.key.clone()) {
@@ -1684,9 +1740,9 @@ impl Apps {
         }
     }
 
-    fn zoom_photo(&self, ui: &mut Ui, a: &App, center: (f32, f32), range: (f32, f32), t: f32) {
-        let size = range.0 + (range.1 - range.0) * t;
-        let (x, y) = (center.0 - size / 2., center.1 - size / 2.);
+    fn zoom_photo(&self, ui: &mut Ui, a: &App, center: (f32, f32), range: IconZoom, t: f32) {
+        let size = range.rest + (range.peak - range.rest) * t;
+        let (x, y) = (center.0 - size / 2., center.1 - range.lift * t - size / 2.);
         if t > 0.
             && t < 1.
             && a.model != "Orbita.Video"
@@ -1700,11 +1756,13 @@ impl Apps {
 
     pub(crate) fn multiple_windows(&self, id: &str) -> bool {
         matches!(buttons::token(id), Some((_, None)))
-            && peek_group(&self.groups, id).is_some_and(|group| group.windows.len() > 1)
+            && self
+                .preview_group(id)
+                .is_some_and(|group| group.windows.len() > 1)
     }
 
     pub fn peek(&self, id: &str) -> Option<PeekGroup> {
-        let group = peek_group(&self.groups, id)?;
+        let group = self.preview_group(id)?;
         let (_, only) = buttons::token(id)?;
         let front = os::foreground();
         let root = os::root(front);
@@ -1731,39 +1789,43 @@ impl Apps {
         if !self.interactive {
             return Err("Управление окнами отключено в режиме проверки");
         }
-        let group = peek_group(&self.groups, id).ok_or("Группа окон изменилась")?;
+        let group = self.preview_group(id).ok_or("Группа окон изменилась")?;
         if buttons::token(id)
             .and_then(|(_, w)| w)
             .is_some_and(|key| key != (handle, pid))
         {
             return Err("Выбрано другое окно");
         }
-        let w = group.peek_target(handle, pid).ok_or("Окно уже закрыто")?;
+        let w = group
+            .peek_target(handle, pid)
+            .ok_or("Окно уже закрыто")?
+            .clone();
+        let minimized = (action == PeekAction::Minimize)
+            .then(|| (group.app.key.clone(), handle, pid, Instant::now()));
         self.window_fx.cancel();
-        let result = os::peek_command(w, action);
+        let result = os::peek_command(&w, action);
         if result.is_ok() {
             self.press_front = None;
-            self.minimized = (action == PeekAction::Minimize)
-                .then(|| (group.app.key.clone(), handle, pid, Instant::now()));
+            self.minimized = minimized;
         }
         let _ = self.workers.scan.send(());
         result
     }
 
     pub fn width(&self) -> f32 {
-        self.separate_width()
-            .unwrap_or_else(|| self.groups.len().min(MAX_VISIBLE) as f32 * self.dock_size.step)
+        self.width_for(&self.groups)
     }
     /// Same cached source the Dock uses. Match the exact HWND/PID, not a title.
     pub fn window_icon(&self, hwnd: isize, pid: u32) -> Option<&Image> {
         let group = self
-            .groups
+            .screens
+            .all_or(&self.groups)
             .iter()
             .find(|g| g.windows.iter().any(|w| w.handle == hwnd && w.pid == pid))?;
         self.images.get(&group.app.launch)?.as_ref()
     }
     pub fn clear_zoom(&mut self) {
-        self.strip_motion = Animation::default();
+        self.clear_dock_motion();
         self.grid_motion = Animation::default();
     }
     /// Aggregate counts only. Avoid writing window names or paths to diagnostics.
@@ -1795,6 +1857,7 @@ impl Apps {
         if id == "appmenu" {
             return Vec::new();
         }
+        self.folders.close_panel();
         self.menu = Menu::default();
         self.refresh_results();
         if matches!(id, "launcher" | "search" | "windows") {
@@ -2531,6 +2594,9 @@ impl Apps {
     }
 
     pub fn menu_size(&self) -> (f32, f32) {
+        if let Some(size) = self.folders.panel_size() {
+            return size;
+        }
         (
             300.0,
             43.0 + self.menu.items.len().min(self.menu.capacity()) as f32 * self.menu.row_height(),
@@ -2549,6 +2615,7 @@ impl Apps {
         {
             Self::request(&self.workers, &mut self.images, app);
         }
+        self.folders.close_panel();
         self.menu = menu;
         vec![Cmd::Open("appmenu")]
     }
@@ -2575,6 +2642,9 @@ impl Apps {
     }
 
     fn draw_menu(&mut self, ui: &mut Ui) {
+        if self.draw_folder_panel(ui) {
+            return;
+        }
         let (width, height) = self.menu_size();
         ui.hit("a:menubg", 0.0, 0.0, width, height, "");
         if let Some(app) = &self.menu.app {
@@ -2759,11 +2829,10 @@ impl Apps {
             .map(|g| g.windows.as_slice())
             .unwrap_or_default();
         if windows.is_empty() || (a.can_launch() && os::shift()) {
-            if windows.is_empty() && a.can_launch() {
-                self.window_fx.watch_launch(&a.key);
-            } else {
-                self.window_fx.cancel();
+            if windows.is_empty() && a.can_launch() && !os::shift() {
+                return self.launch_once(a, true);
             }
+            self.window_fx.cancel();
             return self.launch(&a.launch);
         }
         // После сворачивания Проводник или браузер может активировать соседнее окно.
@@ -2841,6 +2910,11 @@ impl Apps {
     }
 
     fn entry_event(&mut self, entry: Entry, kind: &Kind) -> Vec<Cmd> {
+        if let Action::DockFolder(folders::Command::Show(id)) = entry.action
+            && *kind == Kind::Right
+        {
+            return self.folder_command(folders::Command::Edit(id), None);
+        }
         if let Action::Found(hit) = &entry.action
             && *kind == Kind::Right
         {
@@ -2869,9 +2943,10 @@ impl Apps {
         }
         match entry.action {
             Action::Open(id) => vec![Cmd::Open(id)],
+            Action::DockFolder(action) => self.folder_command(action, entry.app),
             Action::Launch => entry
                 .app
-                .map(|a| self.launch(&a.launch))
+                .map(|a| self.launch_once(&a, false))
                 .unwrap_or_default(),
             Action::Group => entry.app.map(|a| self.group_click(&a)).unwrap_or_default(),
             Action::Activate(w) => self.activate(&w, false),
@@ -3060,7 +3135,7 @@ impl Apps {
                 if menu {
                     self.menu_for(&app, false)
                 } else {
-                    self.launch(&app.launch)
+                    self.launch_once(&app, false)
                 }
             } else {
                 vec![]
@@ -3096,6 +3171,9 @@ impl Apps {
     }
 
     pub fn event(&mut self, e: &Event) -> Vec<Cmd> {
+        if let Some(commands) = self.folder_event(e) {
+            return commands;
+        }
         let id = e.id.as_str();
         if let Kind::Key(key, ctrl, shift) = &e.kind {
             return self.key(*key, *ctrl, *shift);
@@ -3165,8 +3243,10 @@ impl Apps {
         {
             return if matches!(e.kind, Kind::Right) {
                 self.menu_for(&app, false)
-            } else {
+            } else if matches!(e.kind, Kind::Middle) {
                 self.launch(&app.launch)
+            } else {
+                self.launch_once(&app, false)
             };
         }
         if let Some(token) = suffix(id, "a:r:") {

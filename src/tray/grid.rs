@@ -73,7 +73,7 @@ impl Tray {
         self.tap = None;
         self.selected = None;
         self.drag = None;
-        if !(self.ready && bounds.w > 0. && bounds.h > 0.) {
+        if self.managing || !(self.ready && bounds.w > 0. && bounds.h > 0.) {
             return;
         }
         let Some(key) = super::item_key(id) else {
@@ -109,7 +109,7 @@ impl Tray {
     }
 
     pub(super) fn move_to(&mut self, src: usize, dst: usize) -> Result<(), &'static str> {
-        if src == dst || src >= self.items.len() || dst >= self.items.len() {
+        if self.managing || src == dst || src >= self.items.len() || dst >= self.items.len() {
             return Ok(());
         }
         if self.items[src].token.is_none() {
@@ -117,7 +117,7 @@ impl Tray {
         }
         let row = self.items.remove(src);
         self.items.insert(dst, row);
-        if let Err(message) = self.order.save(&self.items) {
+        if let Err(message) = self.save_visible_order() {
             let row = self.items.remove(dst);
             self.items.insert(src, row);
             return Err(message);
@@ -226,6 +226,7 @@ mod tests {
             tray.items.push(Item {
                 key,
                 token: Some(key),
+                live_unique: false,
                 name: "Тест".into(),
                 icon: None,
             });
@@ -251,6 +252,7 @@ mod tests {
             .map(|id| Item {
                 key: id,
                 token: Some(id),
+                live_unique: false,
                 name: "Тест".into(),
                 icon: None,
             })

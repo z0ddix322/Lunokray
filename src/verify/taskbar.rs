@@ -164,9 +164,13 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, actions: &mut Vec<Value>) -> R
                 !pinned.iter().any(|p| p.0 == dock)
             })
             .ok_or_else(|| Error::from_hresult(E_FAIL))?;
-        let p = bar.shown[APPS];
-        let l = bar.layers[APPS]
-            .as_ref()
+        let p = if bar.centered_apps() {
+            bar.center.last.ok_or_else(|| Error::from_hresult(E_FAIL))?
+        } else {
+            bar.shown[APPS]
+        };
+        let l = bar
+            .active_layer()
             .ok_or_else(|| Error::from_hresult(E_FAIL))?;
         let dx = p.x + (l.pad + GRID_PIN_X + STEP) * p.w / (l.ui.width + 2. * l.pad);
         let dy = p.rect().y + (l.pad + l.ui.height - 23.) * p.h / (l.ui.height + 2. * l.pad);
@@ -174,6 +178,13 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, actions: &mut Vec<Value>) -> R
         for cancel in [true, false] {
             bar.mouse_down(*x, *y, 0);
             bar.mouse_move(dx, dy);
+            if bar.centered_apps() {
+                let r = bar.shown[APPS].rect();
+                ok &= bar.pin_slot_at(-10., r.y + r.h * 0.5).is_none();
+                ok &= bar.pin_slot_at(r.x + r.w + 20., r.y + r.h * 0.5).is_none();
+                ok &= bar.pin_slot_at(r.x + r.w * 0.5, r.y + r.h * 0.5).is_some();
+                ok &= bar.pin_slot_at(dx, (p.bottom + r.y) * 0.5).is_none();
+            }
             bar.launcher_key(true);
             bar.render(Instant::now())?;
             ok &= bar.page == "launcher"

@@ -108,7 +108,8 @@ fn role(id: &str, dragging: bool) -> Kind {
     match id {
         "" => Kind::Arrow,
         "a:q" | "p:task" | "p:edit" | "p:add-folder" | "p:search" | "p:time" | "space:name"
-        | "space:filter" => Kind::Text,
+        | "space:filter" | "color:hex" | "wave:hex" | "clips:search" | "a:folder:name"
+        | "a:folder:find" => Kind::Text,
         "seek" | "volume" | "m:seek" | "m:volume" | "s:light" | "quick:slider" => Kind::Horizontal,
         _ => Kind::Link,
     }

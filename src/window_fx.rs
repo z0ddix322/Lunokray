@@ -34,7 +34,7 @@ struct Anchor {
 }
 
 // Hit rectangles are already transformed into the *displayed* panel canvas,
-// including its auto-hide offset. The canvas is narrower than a wide monitor.
+// including its auto-hide offset. Both rails use the same monitor origin.
 fn icon_rect(screen: Screen, hit: Rect, sizes: crate::sizing::Sizes) -> RECT {
     let (_, _, x, y) = screen.canvas();
     let scale = hit.h / crate::layout::HEIGHT;
@@ -577,9 +577,24 @@ mod tests {
             height: 1440,
             dpi: 1.25,
             reserved: 48.,
+            reserved_top: 0.,
         };
         assert_eq!(
             icon_rect(wide, hit, Default::default()),
+            rect(-3296, 228, -3263, 261)
+        );
+        // A hit near the lower row on a wide second display must retain the
+        // physical destination it had before the top rail was introduced.
+        assert_eq!(
+            icon_rect(
+                wide,
+                Rect {
+                    x: 535.6,
+                    y: 1043.6,
+                    ..hit
+                },
+                Default::default()
+            ),
             rect(-2764, 895, -2731, 928)
         );
         let upper = Screen {
@@ -589,9 +604,14 @@ mod tests {
             height: 2160,
             dpi: 3.,
             reserved: 48.,
+            reserved_top: 0.,
         };
         assert_eq!(
             icon_rect(upper, hit, Default::default()),
+            rect(347, -604, 425, -526)
+        );
+        assert_eq!(
+            icon_rect(upper, Rect { y: 612., ..hit }, Default::default()),
             rect(347, -298, 425, -220)
         );
         for icon in [18, 26, 32] {

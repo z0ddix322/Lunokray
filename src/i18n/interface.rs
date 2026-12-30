@@ -1,6 +1,80 @@
 //! Shared interface strings. Text supplied by the user bypasses this table.
 pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
     Some(match s {
+        "Предпросмотр" => ("Preview", "预览"),
+        "Сила" => ("Strength", "强度"),
+        "Волна плеера" => ("Player wave", "播放器波浪"),
+        "Цвета и сила волны" => ("Wave colors and strength", "波浪颜色与强度"),
+        "Палитра" => ("Palette", "色板"),
+        "Прилив" => ("Tide", "潮汐"),
+        "Аврора" => ("Aurora", "极光"),
+        "Неон" => ("Neon", "霓虹"),
+        "Огонь" => ("Ember", "火焰"),
+        "Своя" => ("Custom", "自定义"),
+        "Градиент" => ("Gradient", "渐变"),
+        "Один цвет" => ("Solid color", "纯色"),
+        "Сбросить" => ("Reset", "重置"),
+        "Сбросить палитру и силу волны" => {
+            ("Reset wave colors and strength", "重置波浪颜色和强度")
+        }
+        "Яркость и насыщенность" => {
+            ("Brightness and saturation", "亮度与饱和度")
+        }
+        "Оттенок волны" => ("Wave hue", "波浪色调"),
+        "Dock" => ("Dock", "程序坞"),
+        "Dock и эффекты" => ("Dock and effects", "程序坞与动效"),
+        "Волна по краю плеера" => ("Liquid player border", "播放器波浪边框"),
+        "Сила волны" => ("Wave intensity", "波浪强度"),
+        "Звук с выхода Windows, без микрофона" => (
+            "Windows output audio only. No microphone.",
+            "仅分析 Windows 输出声音，不使用麦克风",
+        ),
+        "Для волны включите «Плавные переходы»" => (
+            "Turn on smooth transitions to animate the wave",
+            "请开启平滑过渡以显示波浪动画",
+        ),
+        "Включите «Музыка и видео на панели»" => (
+            "Turn on music and video on the bar",
+            "请开启任务栏上的音乐和视频",
+        ),
+        "Кнопка полки на панели" => {
+            ("File shelf button", "在任务栏上显示文件架")
+        }
+        "Увеличивать соседние значки" => {
+            ("Magnify nearby icons", "放大相邻图标")
+        }
+        "Окна на панелях" => ("Windows on taskbars", "任务栏上的窗口"),
+        "Главный и свой" => ("Primary and local", "主屏与所在屏幕"),
+        "Только свои" => ("This display only", "仅所在屏幕"),
+        "Закреплённые значки видны на всех экранах" => (
+            "Pinned apps appear on all displays",
+            "所有屏幕都显示固定的应用",
+        ),
+        "Просмотр файлов по пробелу" => {
+            ("Preview files with Space", "按空格键预览文件")
+        }
+        "Полка файлов" => ("File shelf", "文件架"),
+        "Перетащите файлы на кнопку полки в Dock" => (
+            "Drop files on the shelf button in the Dock",
+            "将文件拖到程序坞的文件架按钮上",
+        ),
+        "Выберите «На полку» в меню файла" => (
+            "Right-click a file and choose Add to shelf",
+            "右键点击文件，选择添加到文件架",
+        ),
+        "Перетащите файлы сюда" => ("Drop files here", "将文件拖到此处"),
+        "Полка" => ("Shelf", "文件架"),
+        "Звук и устройства" => ("Audio devices", "音频设备"),
+        "Быстрые действия" => ("Quick actions", "快捷操作"),
+        "Открыть полку" => ("Open shelf", "打开文件架"),
+        "Проигрыватель не активен" => {
+            ("No active player", "当前没有播放内容")
+        }
+        "Выберите видеофайл" => ("Choose a video", "选择视频文件"),
+        "Просмотр недоступен. Повторите включение" => (
+            "Preview unavailable. Turn it off and on to retry",
+            "无法预览，请关闭后重试",
+        ),
         "Поверх окон" => ("Overlay windows", "在窗口上方显示"),
         "Развёрнутые окна займут весь экран за панелью" => (
             "Maximized windows extend behind the bar",

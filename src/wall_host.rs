@@ -523,6 +523,7 @@ mod tests {
             height: 2160,
             dpi: 3.,
             reserved: 48.,
+            reserved_top: 0.,
         };
         assert_eq!(
             rect(screen),

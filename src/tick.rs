@@ -85,8 +85,8 @@ impl Bar {
                 }
                 Async::Tray(ok) => {
                     self.tray_pending = false;
-                    if !ok {
-                        self.toast("Значок трея больше недоступен");
+                    if let Err(message) = ok {
+                        self.toast(message);
                     }
                 }
                 Async::ContextError(message) => self.toast(message),
@@ -125,7 +125,10 @@ impl Bar {
             self.episode_reply(number, result);
         }
         self.expire_episode();
-        if !self.safe && self.cfg.music && !self.browser_pending {
+        if !self.safe
+            && (self.cfg.music || matches!(self.page, "music" | "pip"))
+            && !self.browser_pending
+        {
             if self
                 .pip
                 .poll(&self.sound, self.page, self.external, Instant::now())
@@ -215,6 +218,7 @@ impl Bar {
     }
     pub fn update_visibility(&mut self, now: Instant) {
         let state = crate::visibility::Activity {
+            portable: self.devices.state.portable,
             safe: self.safe,
             paused: self.pause_until.is_some(),
             menu: !self.page.is_empty() || self.dock_focus.is_some(),
@@ -253,10 +257,21 @@ impl Bar {
         if self.page == "gallery" && self.gallery.advance(now) {
             self.dirty(CONTROL);
         }
+        let over_player = self.over_player_strip();
+        self.pip.pill_hover(over_player);
         let composing = self.motion.moving(now) && self.first_frame.is_none();
         if now >= self.next_poll {
             self.next_poll = after(now, if self.page.is_empty() { 75 } else { 42 });
             self.quick_panels(now);
+            if !self.safe
+                && self.clips.poll(
+                    self.hwnd,
+                    self.cfg.clip_history && self.pause_until.is_none(),
+                )
+                && self.page == "clips"
+            {
+                self.dirty(CONTROL)
+            }
             if !composing {
                 self.asynchronous();
             }
@@ -304,7 +319,7 @@ impl Bar {
                 let (owner, visible) = shell::shell_state();
                 self.ready_tray = !visible && owner == std::process::id();
             }
-            if self.visible {
+            if self.visible || self.secondary_visible {
                 if matches!(self.page, "personal" | "pointers") && self.cfg.system_pointers {
                     let state = crate::pointers::scheme::status(self.primary_hwnd);
                     if self.pointer_state != state {
@@ -315,7 +330,13 @@ impl Bar {
                 let lang = system::locale(self.external);
                 if lang != self.lang {
                     self.lang = lang;
-                    self.dirty(CONTROL);
+                    self.dirty(LANG);
+                    if self.page == "arrange" {
+                        self.dirty(N);
+                    }
+                    if self.page == "controls" {
+                        self.dirty(CONTROL);
+                    }
                 }
             }
         }
@@ -349,7 +370,7 @@ impl Bar {
             }
             self.dirty(APPS);
             if self.page == "appmenu" {
-                self.dirty(4);
+                self.dirty(crate::layout::N);
             }
         }
         crate::workspaces::tick(self, now);
@@ -360,26 +381,30 @@ impl Bar {
             self.toast(&message);
         }
         self.tick_peek(now);
+        self.tick_dock(now);
+        if self.apps.folder_drag_hint() {
+            self.dirty(APPS)
+        }
+        self.tick_player_strip(now, over_player);
         if self.press.is_none() && !self.motion.moving(now) && self.first_frame.is_none() {
             self.reposition(155, false);
         }
         if now >= self.next_media
             && (self.visible || self.secondary_visible)
-            && self.sound.playing()
-            && (self.page == "music" || self.pip.quick().is_none())
+            && self.sound.pill_playing(self.pip.quick())
             && self.cfg.music
             && (self.expanded() != Some(MUSIC) || self.page == "music" || self.secondary_visible)
         {
             self.sound.sample_meter(
                 now,
-                self.cfg.motion
-                    && self.pip.quick().is_none()
+                self.wave.meter().is_none()
+                    && self.cfg.motion
                     && (self.expanded() != Some(MUSIC) || self.secondary_visible),
             );
             self.next_media = after(
                 now,
                 if self.cfg.motion {
-                    if self.page == "music" { 60 } else { 40 }
+                    if self.page == "music" { 60 } else { 32 }
                 } else {
                     850
                 },

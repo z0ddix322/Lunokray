@@ -1,4 +1,5 @@
 //! Optional acceptance test. Only own throwaway fixture windows, never the active desktop.
+mod dock;
 use crate::{
     bar::Bar,
     displays::Displays,
@@ -7,6 +8,7 @@ use crate::{
     message,
     shell::{Screen, pid},
 };
+use dock::{dock_shelf, local_video};
 use std::{
     fs,
     io::Write,
@@ -129,6 +131,26 @@ const A: PCWSTR = w!("Лунокрай · Тест A");
 const B: PCWSTR = w!("Лунокрай · Тест Б");
 const CLASS: PCWSTR = w!("Orbita.Video.Frame");
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_INPUTLANGCHANGEREQUEST {
+        // Verify the actual OS delivery on the isolated desktop, without
+        // asking Windows to activate anything in the user's session.
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyboardLayout, GetKeyboardLayoutList, HKL,
+        };
+        unsafe {
+            let count = GetKeyboardLayoutList(None);
+            let mut list = vec![HKL::default(); count.clamp(0, 512) as usize];
+            if count > 1
+                && GetKeyboardLayoutList(Some(&mut list)) > 1
+                && list
+                    .iter()
+                    .any(|key| key.0 as isize == l.0 && *key != GetKeyboardLayout(0))
+            {
+                let _ = fs::write("fixture-input-ok", b"received");
+            }
+        }
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(h, msg, w, l) }
 }
 fn fixture() {
@@ -191,7 +213,20 @@ fn center(
     ((x * dpi).round() as i32, (y * dpi).round() as i32)
 }
 fn coords(bar: &Bar, slot: usize, id: &str) -> (i32, i32) {
-    let layer = bar.layers[slot].as_ref().unwrap();
+    let (layer, place) = if let Some((l, p)) = &bar.menu
+        && l.ui.hits.iter().any(|h| h.id == id)
+    {
+        (
+            l,
+            if bar.centered() {
+                bar.center.last.unwrap_or(*p)
+            } else {
+                *p
+            },
+        )
+    } else {
+        (bar.layers[slot].as_ref().unwrap(), bar.shown[slot])
+    };
     let hit = layer
         .ui
         .hits
@@ -199,7 +234,7 @@ fn coords(bar: &Bar, slot: usize, id: &str) -> (i32, i32) {
         .find(|h| h.id == id)
         .unwrap_or_else(|| panic!("no hit for {id}"));
     let dpi = bar.screen.dpi;
-    let (x, y) = center(layer, bar.shown[slot], dpi, hit);
+    let (x, y) = center(layer, place, dpi, hit);
     assert_eq!(bar.target(x as f32 / dpi, y as f32 / dpi).unwrap().id, id);
     (x, y)
 }
@@ -836,7 +871,15 @@ fn hidden_win(bar: &mut Bar) {
         }
     }
     assert_eq!(offset, 0.);
-    assert!(bar.shown[APPS].h > collapsed[APPS].h);
+    if bar.cfg.arrangement.centered {
+        assert_eq!(bar.shown, collapsed);
+        let popup = bar.center.last.expect("floating launcher");
+        assert!(popup.h > collapsed[APPS].h && popup.alpha > 0.95);
+        assert!(popup.bottom < collapsed[APPS].rect().y);
+        let _ = coords(bar, APPS, "a:esc");
+    } else {
+        assert!(bar.shown[APPS].h > collapsed[APPS].h);
+    }
     // Simulate closing over a fullscreen game, then pressing Win again.
     bar.safe = true;
     bar.close(false);
@@ -865,11 +908,97 @@ fn hidden_win(bar: &mut Bar) {
     log("Win retained the first hidden frame and reopened from the correct fullscreen bounds.");
 }
 
+fn monitor_filters(bar: &mut Bar, displays: &mut Displays, a: HWND, b: HWND) {
+    use crate::dock::Scope;
+    assert!(bar.safe && bar.review && crate::shell::tray().is_none());
+    assert_eq!(unsafe { FindWindowW(CLASS, A) }.unwrap(), a);
+    assert_eq!(unsafe { FindWindowW(CLASS, B) }.unwrap(), b);
+    let original = bar.cfg.dock.scope;
+    let primary = bar.primary_hwnd;
+    let (other, second) = bar.displays[1];
+    let secondary = HWND(other as _);
+    let first = bar.displays[0].1;
+    let moved = |h: HWND, x, y| unsafe {
+        SetWindowPos(
+            h,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE,
+        )
+        .unwrap();
+    };
+    let mut before_a = RECT::default();
+    let mut before_b = RECT::default();
+    unsafe {
+        GetWindowRect(a, &mut before_a).unwrap();
+        GetWindowRect(b, &mut before_b).unwrap();
+    }
+    moved(a, first.left + 36, first.top + 36);
+    moved(b, second.left + 36, second.top + 36);
+    let mut elapsed = Instant::now();
+    for (mode, number_on_primary) in [(Scope::Local, 1), (Scope::Primary, 2), (Scope::All, 2)] {
+        bar.cfg.dock.scope = mode;
+        elapsed += Duration::from_secs(1);
+        bar.sync_monitor_apps(elapsed);
+        displays.refresh(bar, elapsed).unwrap();
+        settle(bar);
+        for (host, n, single) in [
+            (primary, number_on_primary, a),
+            (secondary, if mode == Scope::All { 2 } else { 1 }, b),
+        ] {
+            displays.select(bar, host).unwrap();
+            assert_eq!(bar.hwnd, host);
+            group_hover(bar, n);
+            if n == 1 {
+                assert_eq!(
+                    bar.peek.as_ref().unwrap().group.windows[0].handle,
+                    single.0 as isize
+                );
+            }
+            bar.leave();
+            bar.hide_peek();
+            settle(bar);
+        }
+        displays.select(bar, primary).unwrap();
+        if mode == Scope::Local {
+            // Same HWND and title, different monitor. No task-list update.
+            moved(b, first.left + 70, first.top + 72);
+            elapsed += Duration::from_secs(1);
+            bar.sync_monitor_apps(elapsed);
+            displays.refresh(bar, elapsed).unwrap();
+            settle(bar);
+            group_hover(bar, 2);
+            bar.leave();
+            bar.hide_peek();
+            settle(bar);
+            moved(b, second.left + 36, second.top + 36);
+        }
+    }
+    moved(a, before_a.left, before_a.top);
+    moved(b, before_b.left, before_b.top);
+    bar.cfg.dock.scope = original;
+    bar.sync_monitor_apps(elapsed + Duration::from_secs(1));
+    bar.leave();
+    bar.hide_peek();
+    settle(bar);
+    log(
+        "Dock device filters: local, primary plus local, all. Two thumbnails, handoffs and a live move verified.",
+    );
+}
+
 fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
     assert!(bar.safe && bar.review && bar.guard.is_none() && bar.keys.is_none());
     assert!(crate::shell::tray().is_none());
     close_menu(&mut Displays::default(), bar);
-    hidden_win(bar);
+    let prior = bar.cfg.arrangement.centered;
+    for centered in [false, true] {
+        bar.cfg.arrangement.centered = centered;
+        hidden_win(bar);
+    }
+    bar.cfg.arrangement.centered = prior;
     let screens = Screen::all();
     if screens.len() < 2 {
         log("A single display is available. Additional monitor test skipped.");
@@ -885,6 +1014,8 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
     let main_launch = coords(bar, APPS, "s:launcher");
     recover_bounds(&mut displays, bar, secondary);
     borderless(&mut displays, bar, secondary);
+    dock_shelf(bar, &mut displays);
+    monitor_filters(bar, &mut displays, a, b);
     cross(&mut displays, bar, 1);
     close_menu(&mut displays, bar);
     let known = bar.displays.clone();
@@ -902,7 +1033,12 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
             route_click(&mut displays, bar, at);
             assert_eq!(bar.page, "controls");
         }
-        let at = coords(bar, slot, button);
+        let source = match button {
+            "s:speaker" => crate::layout::SOUND,
+            "s:tray" if !bar.cfg.islands => crate::layout::TRAY,
+            _ => slot,
+        };
+        let at = coords(bar, source, button);
         route_click(&mut displays, bar, at);
         assert_eq!(bar.page, page);
         assert_eq!(bar.hwnd, secondary);
@@ -920,6 +1056,31 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
     let original = bar.cfg.clone();
     for (button, page) in [
         ("s:look", "look"),
+        ("s:wave", "wave"),
+        ("wave:preset:2", "wave"),
+        ("wave:solid", "wave"),
+        ("wave:stop:4", "wave"),
+        ("wave:gradient", "wave"),
+        ("wave:track:plane", "wave"),
+        ("wave:track:hue", "wave"),
+        ("wave:reset", "wave"),
+        ("s:look", "look"),
+        ("s:dock", "dock"),
+        ("s:wave", "wave"),
+        ("s:dock", "dock"),
+        ("dock:wave", "dock"),
+        ("dock:wave", "dock"),
+        ("dock:strength", "dock"),
+        ("dock:shelf", "dock"),
+        ("dock:shelf", "dock"),
+        ("dock:preview", "dock"),
+        ("dock:preview", "dock"),
+        ("dock:lens", "dock"),
+        ("dock:lens", "dock"),
+        ("dock:scope", "dock"),
+        ("dock:scope", "dock"),
+        ("dock:scope", "dock"),
+        ("s:look", "look"),
         ("s:style", "style"),
         ("w:glass", "style"),
         ("w:level:0", "style"),
@@ -935,6 +1096,9 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
         let at = coords(bar, CONTROL, button);
         route_click(&mut displays, bar, at);
         assert_eq!(bar.page, page, "secondary action {button}");
+        if button == "dock:strength" {
+            assert_eq!(bar.cfg.dock.strength, 50);
+        }
         assert_eq!(bar.hwnd, secondary);
     }
     assert!(
@@ -961,7 +1125,7 @@ fn multi_display(bar: &mut Bar, a: HWND, b: HWND) {
     cross(&mut displays, bar, 0);
     group_hover(bar, 2);
     cross(&mut displays, bar, 1);
-    let speaker = coords(bar, CONTROL, "s:speaker");
+    let speaker = coords(bar, crate::layout::SOUND, "s:speaker");
     route_click(&mut displays, bar, speaker);
     assert_eq!(bar.page, "outputs");
     for event in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
@@ -1254,6 +1418,25 @@ fn exercise(desktop: &str) {
     let activate = unsafe { SendMessageW(h, WM_MOUSEACTIVATE, None, None) };
     assert_eq!(activate.0, MA_NOACTIVATE as isize);
     log("Window class returns MA_NOACTIVATE on mouse clicks.");
+    if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(None) } >= 2 {
+        let _ = bring(&mut bar, a);
+        let fg = unsafe { GetForegroundWindow() };
+        assert!(fg.is_invalid() || [a, b, h].contains(&fg));
+        assert!(crate::system::switch_language(a));
+        let sent = Instant::now();
+        while fs::read("fixture-input-ok").unwrap_or_default() != b"received" {
+            assert!(
+                sent.elapsed() < Duration::from_secs(2),
+                "missing keyboard layout message"
+            );
+            dispatch_for(Duration::from_millis(8));
+        }
+        log(
+            "A separate fixture process received a valid request for a different installed keyboard layout.",
+        );
+    } else {
+        log("Keyboard delivery skipped (single input layout).");
+    }
     click(&mut bar, true);
     assert_eq!(bar.page, "appmenu");
     assert!(bar.menu.is_some());
@@ -1290,6 +1473,14 @@ fn exercise(desktop: &str) {
     check_group(&mut bar, a, b);
     finish(fixture);
     routed_icon_drag(&mut bar);
+    if std::env::var_os("LUNOKRAY_REVIEW_LOCAL_VIDEO").is_some() {
+        let player = child(desktop, "video");
+        local_video(&mut bar, player.dwProcessId);
+        finish(player);
+        log(
+            "Bottom player / Media Foundation: play, pause, seek, PiP in/out and next/previous file passed.",
+        );
+    }
     drop(bar);
     crate::desktop_menu::check_private_popup();
     log(
@@ -1489,6 +1680,11 @@ pub fn main() {
             exercise(&args[3]);
         } else if args[2] == "fixture" {
             fixture();
+        } else if args[2] == "video"
+            && args[3].starts_with("OrbitaTestBar")
+            && std::env::var_os("LUNOKRAY_REVIEW_LOCAL_VIDEO").is_some()
+        {
+            crate::video::private_video_fixture();
         }
         return;
     }

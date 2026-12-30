@@ -21,7 +21,7 @@ pub(crate) struct Editor {
     drag: Option<(Palette, Hsv)>,
 }
 
-pub(super) fn parse_hex(text: &str) -> Option<u32> {
+pub(crate) fn parse_hex(text: &str) -> Option<u32> {
     let v = text.trim();
     let v = v.strip_prefix('#').unwrap_or(v);
     if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {

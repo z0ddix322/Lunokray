@@ -1,6 +1,9 @@
 //! Native Explorer drops. The OLE callbacks never borrow the bar or run a command.
 //! Only screen points and owned names cross the boundary into the UI loop.
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+};
 use windows::{
     Win32::{
         Foundation::{E_POINTER, HWND, POINT, POINTL, RECT},
@@ -28,8 +31,10 @@ const MAX_EVENTS: usize = 16;
 pub enum Event {
     Hover(POINT),
     FileHover(POINT),
+    ShelfHover(POINT),
     Leave,
     Drop(POINT, Vec<String>),
+    ShelfDrop(RECT, Vec<PathBuf>),
 }
 
 /// Keep one registration per physical window. Drop it on the UI thread *before*
@@ -66,10 +71,22 @@ impl Target {
         self.inbox.lock().set_area(area);
     }
 
+    /// A floating launcher has a distinct drop strip. Keep the desktop
+    /// between it and the main Dock clear of any drop target.
+    pub fn launcher_area(&self, area: Option<RECT>) {
+        self.inbox.lock().set_launcher_area(area);
+    }
+
     /// Optional thumbnail row above the dock. A document can hover a window
     /// there, but the row never accepts pinned shortcuts or any drop.
     pub fn file_area(&self, area: Option<RECT>) {
         self.inbox.lock().set_file_area(area);
+    }
+
+    /// A separate destination within the dock. A shortcut released here
+    /// belongs on the shelf, never in the app pin list.
+    pub fn shelf_area(&self, area: Option<RECT>) {
+        self.inbox.lock().set_shelf_area(area);
     }
 
     pub fn take(&self) -> Vec<Event> {
@@ -80,7 +97,9 @@ impl Target {
 impl Drop for Target {
     fn drop(&mut self) {
         self.area(None);
+        self.launcher_area(None);
         self.file_area(None);
+        self.shelf_area(None);
         unsafe {
             let _ = RevokeDragDrop(self.hwnd);
             OleUninitialize();
@@ -99,15 +118,28 @@ impl Inbox {
 #[derive(PartialEq)]
 enum Offer {
     Apps(Vec<String>),
+    Files {
+        paths: Vec<PathBuf>,
+        pins: Option<Vec<String>>,
+    },
     Other,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Destination {
+    Pins,
+    Preview,
+    Shelf,
 }
 
 #[derive(Default)]
 struct State {
     area: Option<RECT>,
     file_area: Option<RECT>,
+    launcher_area: Option<RECT>,
+    shelf_area: Option<RECT>,
     offer: Option<Offer>,
-    over: Option<POINT>,
+    over: Option<(POINT, Destination)>,
     events: Vec<Event>,
 }
 
@@ -128,9 +160,18 @@ impl State {
         area.is_some_and(|r| (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y))
     }
 
-    fn accepts_hover(&self, pt: POINT) -> bool {
-        Self::inside(self.area, pt)
-            || matches!(self.offer, Some(Offer::Other)) && Self::inside(self.file_area, pt)
+    fn destination(&self, pt: POINT) -> Option<Destination> {
+        let offer = self.offer.as_ref()?;
+        let dock = Self::inside(self.area, pt);
+        if dock && Self::inside(self.shelf_area, pt) {
+            return matches!(offer, Offer::Files { .. }).then_some(Destination::Shelf);
+        }
+        match offer {
+            Offer::Apps(_) | Offer::Files { pins: Some(_), .. } => {
+                (dock || Self::inside(self.launcher_area, pt)).then_some(Destination::Pins)
+            }
+            _ => (dock || Self::inside(self.file_area, pt)).then_some(Destination::Preview),
+        }
     }
 
     fn set_area(&mut self, area: Option<RECT>) {
@@ -138,13 +179,25 @@ impl State {
         self.recheck_hover();
     }
 
+    fn set_launcher_area(&mut self, area: Option<RECT>) {
+        self.launcher_area = area;
+        self.recheck_hover();
+    }
     fn set_file_area(&mut self, area: Option<RECT>) {
         self.file_area = area;
         self.recheck_hover();
     }
 
+    fn set_shelf_area(&mut self, area: Option<RECT>) {
+        self.shelf_area = area;
+        self.recheck_hover();
+    }
+
     fn recheck_hover(&mut self) {
-        if self.over.is_some_and(|pt| !self.accepts_hover(pt)) {
+        if self
+            .over
+            .is_some_and(|(pt, dest)| self.destination(pt) != Some(dest))
+        {
             self.clear_hover();
         }
     }
@@ -152,7 +205,7 @@ impl State {
     fn coalesce(&mut self) {
         if matches!(
             self.events.last(),
-            Some(Event::Hover(_) | Event::FileHover(_))
+            Some(Event::Hover(_) | Event::FileHover(_) | Event::ShelfHover(_))
         ) {
             self.events.pop();
         }
@@ -174,38 +227,74 @@ impl State {
 
     fn motion(&mut self, pt: POINT, allowed: DROPEFFECT) -> DROPEFFECT {
         self.coalesce();
-        if !self.accepts_hover(pt) || self.events.len() >= MAX_EVENTS {
+        let Some(dest) = self.destination(pt) else {
+            self.clear_hover();
+            return DROPEFFECT_NONE;
+        };
+        // A shelf selection can be much larger than an app list. Retain at
+        // most one such batch until the UI takes ownership on its next frame.
+        if self.events.len() >= MAX_EVENTS
+            || dest == Destination::Shelf
+                && self
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, Event::ShelfDrop(..)))
+        {
             self.clear_hover();
             return DROPEFFECT_NONE;
         }
         let effect = choose(allowed);
-        let (hint, result) = match &self.offer {
-            Some(Offer::Apps(_)) if effect != DROPEFFECT_NONE => (Event::Hover(pt), effect),
+        let (hint, result) = match dest {
+            Destination::Shelf if allowed.contains(DROPEFFECT_COPY) => {
+                (Event::ShelfHover(pt), DROPEFFECT_COPY)
+            }
+            Destination::Pins if effect != DROPEFFECT_NONE => (Event::Hover(pt), effect),
             // Let the UI reveal a running window without accepting a document.
-            Some(Offer::Other) => (Event::FileHover(pt), DROPEFFECT_NONE),
+            Destination::Preview => (Event::FileHover(pt), DROPEFFECT_NONE),
             _ => {
                 self.clear_hover();
                 return DROPEFFECT_NONE;
             }
         };
-        self.over = Some(pt);
+        self.over = Some((pt, dest));
         self.events.push(hint);
         result
     }
 
     fn commit(&mut self, pt: POINT, allowed: DROPEFFECT, data: Option<Offer>) -> DROPEFFECT {
+        let dest = self.destination(pt);
         let entered = self.offer.take();
         self.coalesce();
-        let effect = choose(allowed);
-        if effect != DROPEFFECT_NONE
-            && Self::inside(self.area, pt)
-            && self.events.len() < MAX_EVENTS
+        // A moving or disappearing button must never turn a shelf drop into
+        // a pin. Require the destination and file list the user last saw.
+        if self.events.len() < MAX_EVENTS
+            && self.over.is_some_and(|(_, last)| Some(last) == dest)
             && data == entered
-            && let Some(Offer::Apps(items)) = data
         {
-            self.over = None;
-            self.events.push(Event::Drop(pt, items));
-            return effect;
+            match (dest, data, self.shelf_area) {
+                (Some(Destination::Shelf), Some(Offer::Files { paths, .. }), Some(anchor))
+                    if allowed.contains(DROPEFFECT_COPY) =>
+                {
+                    self.over = None;
+                    self.events.push(Event::ShelfDrop(anchor, paths));
+                    return DROPEFFECT_COPY;
+                }
+                (
+                    Some(Destination::Pins),
+                    Some(
+                        Offer::Apps(items)
+                        | Offer::Files {
+                            pins: Some(items), ..
+                        },
+                    ),
+                    _,
+                ) if choose(allowed) != DROPEFFECT_NONE => {
+                    self.over = None;
+                    self.events.push(Event::Drop(pt, items));
+                    return choose(allowed);
+                }
+                _ => {}
+            }
         }
         self.clear_hover();
         DROPEFFECT_NONE
@@ -339,6 +428,16 @@ fn app_name(item: &IShellItem) -> Option<String> {
 }
 
 fn read_offer(data: &IDataObject) -> Offer {
+    // Explorer's Unicode file list already includes the exact shortcut itself.
+    // Keep it intact for the shelf, including groups too large to pin. Avoid
+    // resolving or opening any of these paths through shell handlers.
+    if let Some(paths) = crate::shelf::drop_paths(data) {
+        if !crate::shelf::supported_drop(&paths) {
+            return Offer::Other;
+        }
+        let pins = pin_names(&paths);
+        return Offer::Files { paths, pins };
+    }
     // Let Shell interpret both filesystem and virtual shell selections. Do not
     // unpack foreign data structures, resolve links or transfer file contents.
     fn selection(data: &IDataObject) -> Option<Vec<String>> {
@@ -359,6 +458,21 @@ fn read_offer(data: &IDataObject) -> Offer {
     }
     // The effect applies to the whole selection. Reject mixed drops as a unit.
     selection(data).map_or(Offer::Other, Offer::Apps)
+}
+
+fn pin_names(paths: &[PathBuf]) -> Option<Vec<String>> {
+    if !(1..=MAX_ITEMS as usize).contains(&paths.len()) {
+        return None;
+    }
+    let mut budget = MAX_BYTES;
+    paths
+        .iter()
+        .map(|p| {
+            let name = p.to_str()?;
+            budget = budget.checked_sub(name.len())?;
+            local_app(name).then(|| name.to_owned())
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -3,9 +3,12 @@
 mod acceptance;
 mod actions;
 mod apps;
+mod arrangement;
 mod banner;
 mod bar;
 mod browser;
+mod clips;
+mod clusters;
 mod config;
 mod contextual;
 mod control_styles;
@@ -13,9 +16,11 @@ mod desktop_edge;
 mod desktop_menu;
 mod devices;
 mod displays;
+mod dock;
 mod draw;
 mod drop_target;
 mod edit;
+mod file_preview;
 mod graphics;
 mod i18n;
 mod icon_scale;
@@ -41,9 +46,11 @@ mod pointers;
 mod quick;
 mod routing;
 mod scenery;
+mod shelf;
 mod shell;
 mod sizing;
 mod sound;
+mod spectrum;
 mod stats;
 mod style;
 mod system;
@@ -60,6 +67,8 @@ mod views;
 mod visibility;
 mod wall_host;
 mod wallpaper;
+mod wave;
+mod wave_pace;
 mod window_fx;
 mod workspaces;
 use crate::bar::Bar;
@@ -286,6 +295,13 @@ fn message(bar: &mut Bar, m: &MSG) -> bool {
             shell::LAUNCH => bar.switch("launcher"),
             shell::LOOK => bar.switch("look"),
             shell::GALLERY => bar.switch("gallery"),
+            shell::DOCK => bar.switch("dock"),
+            shell::WAVE => bar.switch("wave"),
+            shell::ARRANGE => bar.switch("arrange"),
+            shell::CLIPS => bar.switch("clips"),
+            shell::ALERTS => bar.switch("notices"),
+            shell::SEARCH => bar.switch("search"),
+            shell::FILE_SHELF => bar.toggle_shelf(),
             shell::SIZES => bar.switch("sizes"),
             shell::POINTERS => bar.switch("pointers"),
             shell::RETRY_POINTERS => bar.retry_pointers(),
@@ -307,6 +323,7 @@ fn loop_ui(bar: &mut Bar) -> Result<()> {
     let mut m = MSG::default();
     let mut recovered = false;
     let mut displays = displays::Displays::default();
+    let mut wave_pace = wave_pace::Pace::default();
     if !bar.safe {
         bar.wall.sync(bar.primary_hwnd, &bar.cfg, Instant::now());
         displays.topology(bar, Instant::now(), true)?;
@@ -343,6 +360,7 @@ fn loop_ui(bar: &mut Bar) -> Result<()> {
             displays.poll_drops(bar, now)?;
         }
         bar.tick(now);
+        bar.sync_monitor_apps(now);
         displays.refresh(bar, now)?;
         if bar.redraw
             && let Err(e) = bar.render(Instant::now())
@@ -356,19 +374,23 @@ fn loop_ui(bar: &mut Bar) -> Result<()> {
             bar.reset_screen(screen)?;
             continue;
         }
-        if bar.redraw || now < bar.hover_fx || displays.sliding() || bar.apps.window_fx.running() {
+        let transition = bar.redraw
+            || now < bar.hover_fx
+            || bar.apps.folder_drag_hint()
+            || displays.sliding()
+            || bar.apps.window_fx.running();
+        if transition {
             let a = Instant::now();
             let ok = unsafe { DwmFlush() }.is_ok();
             if ok && a.elapsed().as_millis() >= 1 {
                 continue;
             }
         }
-        let ms = if bar.redraw
-            || now < bar.hover_fx
-            || displays.sliding()
-            || bar.apps.window_fx.running()
-        {
+        let ms = if transition {
             8
+        } else if bar.wave.moving() {
+            wave_pace.wait(bar.wave.next_frame(now));
+            continue;
         } else if bar.press.is_some() {
             12
         } else if bar.cfg.auto_hide
@@ -378,10 +400,9 @@ fn loop_ui(bar: &mut Bar) -> Result<()> {
             || (bar.hover.starts_with("a:t:")
                 && now.saturating_duration_since(bar.hover_at)
                     < std::time::Duration::from_millis(330))
-            || bar.sound.playing()
+            || bar.sound.pill_playing(bar.pip.quick())
                 && (bar.visible || bar.secondary_visible)
                 && bar.cfg.music
-                && bar.pip.quick().is_none()
         {
             32
         } else {
@@ -404,6 +425,7 @@ fn desktop(review: bool) -> Result<()> {
         screen.height = screen.height.min(600);
         screen.dpi = 1.;
         screen.reserved = 48.;
+        screen.reserved_top = 0.;
     }
     std::fs::create_dir_all(&data).ok();
     let h = host(screen, review)?;
@@ -441,6 +463,8 @@ fn desktop(review: bool) -> Result<()> {
             let _ = pointers::scheme::request(h, false, false);
         }
         bar.desktop_menu.take();
+        bar.wave.stop();
+        bar.file_preview.take();
         pointers::configure(None);
         bar.planner.close();
         bar.guard.take();
@@ -531,8 +555,16 @@ fn run(args: &[OsString]) -> Result<()> {
             return Ok(());
         }
         "--status" | "--player" | "--sources" | "--dismiss" | "--tray-menu" | "--outputs"
-        | "--gallery" | "--sizes" | "--colors" | "--pointers" | "--retry-pointers" => {
+        | "--gallery" | "--sizes" | "--colors" | "--pointers" | "--retry-pointers" | "--dock"
+        | "--wave" | "--shelf" | "--arrange" | "--clips" | "--notifications" | "--search" => {
             shell::existing(match mode {
+                "--dock" => shell::DOCK,
+                "--wave" => shell::WAVE,
+                "--arrange" => shell::ARRANGE,
+                "--clips" => shell::CLIPS,
+                "--notifications" => shell::ALERTS,
+                "--search" => shell::SEARCH,
+                "--shelf" => shell::FILE_SHELF,
                 "--gallery" => shell::GALLERY,
                 "--sizes" => shell::SIZES,
                 "--pointers" => shell::POINTERS,

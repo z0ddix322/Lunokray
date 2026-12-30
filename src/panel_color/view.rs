@@ -15,9 +15,9 @@ pub(super) const SWATCHES: [u32; 10] = [
     0x000000, 0x100d16, 0x323747, 0xf5f6fb, 0xffbd77, 0xf46d83, 0xbd87fa, 0x4455cf, 0x1e9ed4,
     0x42c7a6,
 ];
-pub(super) const FIELD_HEIGHT: f32 = 116.;
-pub(super) const RAIL: f32 = 360.;
-pub(super) const MARGIN: f32 = 8.;
+pub(crate) const FIELD_HEIGHT: f32 = 116.;
+pub(crate) const RAIL: f32 = 360.;
+pub(crate) const MARGIN: f32 = 8.;
 const START: f32 = 24.;
 
 fn gradient(w: u32, h: u32, mut rgb: impl FnMut(u32, u32) -> u32) -> Image {
@@ -30,7 +30,7 @@ fn gradient(w: u32, h: u32, mut rgb: impl FnMut(u32, u32) -> u32) -> Image {
     Image::new(w, h, px)
 }
 
-fn field(hue: f32) -> Image {
+pub(crate) fn field(hue: f32) -> Image {
     let end = Hsv {
         hue,
         saturation: 1.,
@@ -46,7 +46,7 @@ fn field(hue: f32) -> Image {
         (channel(red) << 16) | (channel(green) << 8) | channel(blue)
     })
 }
-fn hue_strip() -> &'static Image {
+pub(crate) fn hue_strip() -> &'static Image {
     static STRIP: OnceLock<Image> = OnceLock::new();
     STRIP.get_or_init(|| {
         gradient(RAIL as u32, 14, |x, _| {
@@ -72,7 +72,7 @@ fn checker(rgb: u32) -> Image {
         (channel(red) << 16) | (channel(green) << 8) | channel(blue)
     })
 }
-fn knob(ui: &mut Ui, x: f32, y: f32, rgb: u32, on: bool) {
+pub(crate) fn knob(ui: &mut Ui, x: f32, y: f32, rgb: u32, on: bool) {
     let r = if on { 10. } else { 8.5 };
     for (size, c) in [
         (r + 1.2, 0x92000000),

@@ -65,7 +65,20 @@ fn sliders_reach_their_limits_and_honor_hit_target_minimum() {
 fn live_editor_clears_the_tallest_bar_at_each_display_scale() {
     for dpi in [1., 1.25, 1.5, 1.75, 2., 3.] {
         for (width, height) in [(380., 350.), (800., 450.), (1280., 618.), (1900., 618.)] {
-            let p = place((width, height), dpi);
+            for lower in [true, false] {
+                let p = place((width, height), dpi, (true, lower));
+                assert!(p.rect().y >= 1.5 * HEIGHT + MAX_BOTTOM as f32 + 9.);
+                assert!(
+                    p.bottom
+                        <= height
+                            - if lower {
+                                1.5 * HEIGHT + MAX_BOTTOM as f32 + 9.
+                            } else {
+                                7.
+                            }
+                );
+            }
+            let p = place((width, height), dpi, (false, true));
             assert!(p.x > 1. && p.x + p.w < width && p.rect().y >= 8.);
             assert!(p.bottom <= height - 1.5 * HEIGHT - 24. - 10.);
         }
@@ -80,7 +93,8 @@ fn short_and_long_layouts_fit_and_keep_an_independent_inset() {
                     let mut g = Geometry {
                         left: false,
                         screen: (width, 510.),
-                        widths: [791., 254., 195., 232.],
+                        widths: [791., 254., 195., 232., 0., 0., 0., 0., 0., 0.],
+                        groups: crate::clusters::Groups::SEPARATE,
                         bottom: 0.,
                         islands,
                         sizes: Sizes {
@@ -90,7 +104,8 @@ fn short_and_long_layouts_fit_and_keep_an_independent_inset() {
                             ..Default::default()
                         },
                         flat: false,
-                        order: [2, 1, 3, 0],
+                        order: [2, 1, 3, 0, 4, 5, 6, 7, 8, 9],
+                        top: [false; N],
                         music: true,
                         active: None,
                         reserve: 48.,
@@ -137,6 +152,7 @@ fn autohide_clears_the_tallest_raised_strip_on_every_monitor() {
             height: 1080,
             dpi,
             reserved: 48.,
+            reserved_top: 0.,
         };
         let mut visibility = Visibility::default();
         visibility.update(

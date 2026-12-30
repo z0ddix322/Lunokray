@@ -8,7 +8,7 @@ const MAX_PROFILE: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Pin {
+pub(super) struct Pin {
     #[serde(alias = "id")]
     id: String,
     #[serde(default, alias = "exe", skip_serializing_if = "Option::is_none")]
@@ -95,7 +95,9 @@ impl Book {
         // shortcuts and apps with multiple identities on the same host.
         let mut seen = HashSet::new();
         self.items.retain_mut(|p| {
-            if p.exe.is_none()
+            if p.exe
+                .as_deref()
+                .is_none_or(|exe| exe.eq_ignore_ascii_case(&p.id))
                 && p.link.is_none()
                 && is_exe(&p.id)
                 && let Some(a) = unambiguous(catalog, &p.id)
@@ -153,7 +155,23 @@ impl Book {
 }
 
 impl Pin {
-    fn from_app(a: &App) -> Self {
+    pub(super) fn group_key(&self) -> String {
+        self.id.to_lowercase()
+    }
+
+    pub(super) fn group_label(&self) -> &str {
+        self.title.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn group_valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 32768
+            && !self.id.contains(['\0', '"'])
+            && !self.id.starts_with("pid-")
+            && !self.group_label().contains(['\0', '\n', '\r'])
+    }
+
+    pub(super) fn from_app(a: &App) -> Self {
         let keep = shortcuts::allowed_link(&a.launch);
         Self {
             id: a.id().to_owned(),
@@ -163,7 +181,7 @@ impl Pin {
         }
     }
 
-    fn restore(&self, catalog: &[App], imported: &[App], profile: &Path) -> Option<App> {
+    pub(super) fn restore(&self, catalog: &[App], imported: &[App], profile: &Path) -> Option<App> {
         let key = self.id.to_lowercase();
         if key.is_empty() || key.contains(['\0', '"']) {
             return None;
@@ -410,7 +428,24 @@ impl Apps {
     }
 
     fn place_pins(&mut self, place: Insert, apps: &[App]) -> bool {
-        let selected: Vec<_> = apps.iter().map(app_token).collect();
+        // Dropping a member from the launcher moves its folder as one unit.
+        // Moving only the member silently snaps it back to its saved anchor.
+        let mut selected = Vec::new();
+        let mut folders = HashSet::new();
+        for app in apps {
+            if let Some(id) = self.folders.owner(app) {
+                if folders.insert(id) {
+                    selected.extend(
+                        self.groups
+                            .iter()
+                            .filter(|g| self.folders.owner(&g.app) == Some(id))
+                            .map(|g| app_token(&g.app)),
+                    );
+                }
+            } else {
+                selected.push(app_token(app));
+            }
+        }
         let mut ids: Vec<_> = self.groups.iter().map(|g| app_token(&g.app)).collect();
         let pivot = place
             .before

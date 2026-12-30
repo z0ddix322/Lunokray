@@ -47,7 +47,7 @@ pub enum Taskbar {
     Tray,
 }
 
-// Keep our WM_HOTKEY ids separate from the registered panel hotkeys (1..=9).
+// Keep our WM_HOTKEY ids separate from the registered panel hotkeys (1..=10).
 // The lower byte identifies the virtual key, the next nibble the exact modifiers.
 const TASKBAR_ID: usize = 0x4000;
 const ALT: u32 = MOD_ALT.0;
@@ -299,7 +299,7 @@ struct State {
 pub struct Keys {
     state: Arc<State>,
     thread: Option<JoinHandle<()>>,
-    pub labels: [&'static str; 10],
+    pub labels: [&'static str; 11],
     hwnd: HWND,
 }
 impl Keys {
@@ -349,7 +349,7 @@ impl Keys {
                 worker.hooked.store(false, Release);
             })
             .ok();
-        let mut labels = ["Занято"; 10];
+        let mut labels = ["Занято"; 11];
         labels[0] = "Win";
         for (i, key, mods, title, alternate) in [
             (1, 0x7b, 3, "Ctrl + Alt + F12", ""),
@@ -361,6 +361,7 @@ impl Keys {
             (7, 84, 9, "Win + Alt + T", "Ctrl + Alt + T"),
             (8, 68, 9, "Win + Alt + D", "Ctrl + Alt + D"),
             (9, 67, 9, "Win + Alt + C", "Ctrl + Alt + C"),
+            (10, 86, 3, "Ctrl + Alt + V", ""),
         ] {
             let reg = |m| unsafe {
                 RegisterHotKey(Some(hwnd), i, HOT_KEY_MODIFIERS(m | MOD_NOREPEAT.0), key).is_ok()

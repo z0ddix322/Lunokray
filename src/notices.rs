@@ -1,5 +1,6 @@
 //! Only explicit opt-in can request or enumerate Windows notifications.
 //! No notification content in logs, settings, clipboard or files. Dismissal is local.
+mod appearance;
 mod banner_settings;
 pub(crate) mod lease;
 mod link;
@@ -96,6 +97,8 @@ pub struct Center {
     rows: Vec<Item>,
     hidden: BTreeSet<Key>,
     serial: u64,
+    banner_serial: u64,
+    appearance: bool,
     request: Option<Receiver<Reply>>,
     next: Option<Instant>,
     state: State,
@@ -251,7 +254,8 @@ impl Center {
         token
     }
     pub(crate) fn banner_id(&mut self) -> u64 {
-        self.id()
+        self.banner_serial = self.banner_serial.wrapping_add(1);
+        self.banner_serial
     }
     pub fn unread(&self) -> usize {
         self.rows.iter().filter(|i| !i.seen).count()
@@ -265,6 +269,7 @@ impl Center {
     }
     pub(crate) fn reset_confirmation(&mut self) {
         self.banner_confirm = false;
+        self.appearance = false;
     }
     pub fn open(&mut self) {
         self.detail = None;
@@ -479,7 +484,11 @@ impl Center {
     }
     pub fn draw(&self, ui: &mut Ui, cfg: &Config, page: &str) {
         if page == "notices_access" {
-            self.access(ui, cfg);
+            if self.appearance {
+                appearance::draw(ui, cfg);
+            } else {
+                self.access(ui, cfg);
+            }
             return;
         }
         if let Some(item) = self
@@ -530,6 +539,7 @@ impl Center {
             return;
         }
         ui.text(1., 0., 250., 36., "Уведомления", 20., WHITE, 600);
+        appearance::shortcut(ui);
         for (x, id, g, tip) in [
             (311., "notice:access", "\u{e713}", "Источники и баннеры"),
             (355., "s:close", "\u{e8bb}", "Закрыть"),
@@ -704,44 +714,7 @@ impl Center {
     }
     fn access(&self, ui: &mut Ui, cfg: &Config) {
         header(ui, "Источники и баннеры", "s:notices");
-        ui.rect(0., 44., 390., 70., 17., CARD);
-        ui.button(
-            "notice:banners",
-            0.,
-            44.,
-            390.,
-            70.,
-            17.,
-            "Показывать всплывающие баннеры «Лунокрая»",
-        );
-        ui.text(15., 51., 295., 26., "Баннеры «Лунокрая»", 15., WHITE, 600);
-        ui.text(
-            15.,
-            78.,
-            303.,
-            23.,
-            "Таймер, напоминания и новые события",
-            12.5,
-            GREY,
-            400,
-        );
-        let on = cfg.notice_banners;
-        ui.rect(
-            335.,
-            69.,
-            38.,
-            20.,
-            10.,
-            if on { ui.accent } else { 0xff474857 },
-        );
-        ui.rect(
-            if on { 354. } else { 338. },
-            72.,
-            14.,
-            14.,
-            7.,
-            if on { INK } else { WHITE },
-        );
+        appearance::access(ui, cfg);
         ui.rect(0., 122., 390., 214., 18., CARD);
         ui.text(15., 134., 360., 28., "Уведомления Windows", 16., WHITE, 600);
         for (i, line) in [
@@ -967,12 +940,25 @@ impl Bar {
         let token = self.notices.local(alarm, message.clone());
         if self.page == "notices" {
             self.notices.read_page()
-        } else if self.cfg.notice_banners && !self.spaces.muted() && self.visible {
+        } else {
             self.push_banner(token, source, &message)
         }
         self.dirty(CONTROL)
     }
     pub fn tick_notices(&mut self, now: Instant) {
+        // Keep a real banner under the pointer long enough to act on it.
+        // Match the serial as a second notification may have replaced it.
+        if self.hover.starts_with("banner:")
+            && let Some(n) = self.toast.as_mut()
+            && let Some(banner) = &n.banner
+            && !banner.preview
+            && now < n.until
+            && n.layer.ui.hits.iter().any(|hit| hit.id == self.hover)
+        {
+            n.until = n.until.max(
+                (now + Duration::from_millis(1300)).min(banner.born + Duration::from_secs(60)),
+            );
+        }
         let open = self.page == "notices";
         let (changed, allowed, banner) = self.notices.poll(now, self.cfg.windows_notices, open);
         if let Some(enable) = allowed
@@ -1003,10 +989,6 @@ impl Bar {
         self.notices.active_senders = senders;
         if let Some((token, text)) = banner
             && senders.is_some_and(|count| count > 0)
-            && !self.spaces.muted()
-            && self.visible
-            && self.page.is_empty()
-            && self.pause_until.is_none()
         {
             self.push_banner(token, "Windows", &text)
         }
@@ -1089,7 +1071,14 @@ impl Bar {
         if id != "notice:exclusive" {
             self.notices.banner_confirm = false;
         }
+        if self.page == "notices_access" && self.notices.appearance {
+            return appearance::event(self, id);
+        }
         match id {
+            "notice:appearance" => {
+                self.switch("notices_access");
+                self.notices.appearance = true;
+            }
             "notice:manage" | "notice:access" => self.switch("notices_access"),
             "notice:enable" if !self.safe && self.page == "notices_access" => {
                 self.notices.ask();
@@ -1229,6 +1218,27 @@ mod tests {
         center.merge(vec![]);
         assert!(center.detail.is_none());
     }
+    #[test]
+    fn preview_and_placement_do_not_poll_or_change_the_inbox() {
+        let mut center = Center::new(true);
+        assert_eq!(center.unread(), 2);
+        let cfg = Config::default();
+        let mut controls = Ui::new(390., 513., cfg.color());
+        center.draw(&mut controls, &cfg, "notices_access");
+        assert!(controls.hits.iter().any(|h| h.id == "notice:appearance"));
+        center.appearance = true;
+        let mut view = Ui::new(390., 513., cfg.color());
+        center.draw(&mut view, &cfg, "notices_access");
+        assert!(view.hits.iter().any(|h| h.id == "notice:preview"));
+        assert_ne!(center.banner_id(), center.banner_id());
+        assert_eq!(center.unread(), 2);
+        assert_eq!(center.local(Alarm::Timer, "0:00".into()), 3);
+        center.reset_confirmation();
+        assert!(!center.appearance);
+        assert!(center.request.is_none());
+        assert!(!cfg.windows_notices);
+    }
+
     #[test]
     fn disabled_never_requests_windows_data() {
         let mut c = Center::new(false);

@@ -5,12 +5,15 @@ mod menu;
 mod page;
 mod view;
 pub(crate) use editor::Editor;
+pub(crate) use editor::parse_hex;
 pub(crate) use menu::MenuStyle;
-pub(crate) use view::entry;
+pub(crate) use view::{
+    FIELD_HEIGHT, MARGIN as PICKER_MARGIN, RAIL, entry, field as color_plane, hue_strip, knob,
+};
 
 use crate::{
     config::Config,
-    layout::{APPS, CONTROL, MUSIC, N},
+    layout::{APPS, CONTROL, FAMILIES as N, MUSIC},
     ui::{Draw, GREY, INK, Ui, WHITE},
 };
 use serde::{Deserialize, Serialize};
@@ -108,7 +111,7 @@ fn light(rgb: u32) -> bool {
 }
 
 impl Paint {
-    fn ink_style(self) -> (bool, bool) {
+    pub(crate) fn ink_style(self) -> (bool, bool) {
         (
             self.transparency < 58 && light(self.rgb),
             self.transparency >= 35,
@@ -158,6 +161,11 @@ impl Paint {
                         *c = WHITE;
                     }
                 }
+                Draw::Highlight(_, _, c)
+                    if dark_ink && slot == APPS && (*c & 0x00ff_ffff) == 0x00ff_ffff =>
+                {
+                    *c = (*c & 0xff00_0000) | (INK & 0x00ff_ffff);
+                }
                 Draw::Box(_, _, c) | Draw::Highlight(_, _, c) if dark_ink => {
                     *c = match *c {
                         0x18ffffff | 0x2dffffff | 0x35ffffff | 0x33ffffff => {
@@ -179,15 +187,15 @@ impl Paint {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Hsv {
-    hue: f32,
-    saturation: f32,
-    value: f32,
+pub(crate) struct Hsv {
+    pub hue: f32,
+    pub saturation: f32,
+    pub value: f32,
 }
 impl Hsv {
     // At grey and black the original hue is undefined. Preserve the user's
     // last position so moving out of either corner returns to that hue.
-    fn from_rgb(rgb: u32, previous: f32) -> Self {
+    pub(crate) fn from_rgb(rgb: u32, previous: f32) -> Self {
         let [r, g, b] = [16, 8, 0].map(|n| ((rgb >> n) & 255u32) as f32 / 255.);
         let max = r.max(g).max(b);
         let span = max - r.min(g).min(b);
@@ -206,7 +214,7 @@ impl Hsv {
             value: max,
         }
     }
-    fn rgb(self) -> u32 {
+    pub(crate) fn rgb(self) -> u32 {
         let h = self.hue / 60.;
         let c = self.saturation * self.value;
         let x = c * (1. - (h.rem_euclid(2.) - 1.).abs());

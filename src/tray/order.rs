@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const LIMIT: usize = 1024;
+pub(super) const LIMIT: usize = 1024;
 const MAX_BYTES: u64 = 32 * 1024;
 const INVALID: &str = "Файл порядка значков трея недоступен";
 const FAILED: &str = "Не удалось сохранить порядок значков трея";
@@ -22,7 +22,7 @@ pub(super) struct Order {
     read_only: bool,
 }
 
-fn read(path: &Path) -> Option<Vec<Option<u64>>> {
+pub(super) fn read(path: &Path) -> Option<Vec<Option<u64>>> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(vec![]),
@@ -38,7 +38,7 @@ fn read(path: &Path) -> Option<Vec<Option<u64>>> {
     (ids.len() <= LIMIT && ids.iter().flatten().all(|id| seen.insert(*id))).then_some(ids)
 }
 
-fn write(path: &Path, ids: &[Option<u64>]) -> std::io::Result<()> {
+pub(super) fn write(path: &Path, ids: &[Option<u64>]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -150,6 +150,7 @@ mod tests {
         Item {
             key,
             token,
+            live_unique: false,
             name: "Заголовок из трея".into(),
             icon: None,
         }

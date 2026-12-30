@@ -1,4 +1,4 @@
-# Lunokray 2.10.8 user guide
+# Lunokray 2.12.0 user guide
 
 Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a calendar and optional live wallpaper on Windows 11.
 
@@ -13,6 +13,26 @@ Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a ca
 
 If another program has taken the quit shortcut, press **Win + R** and enter the full path to the executable followed by `--restore`. Put only the path in quotes, for example `"C:\Apps\Lunokray\Lunokray.exe" --restore`.
 
+## Panel layout and shortcuts
+
+- Hold one Dock icon over another until the ring fills to create a group. Right-click it to name it, add apps or switch between inline and grid views.
+- Open **Look and behavior → Panel layout**. Move individual blocks to either edge, try two rows, or keep Start and Search floating in the center while the Dock stays available.
+- Select the bell in Notifications for banner position, soft glow and display time. Send yourself a sample to see the result.
+- New text copies go into a local history by default. Press **Ctrl + Alt + V** to search the list or select **Pause**. Only text you pin survives a restart.
+- Press **Win + B** to open the tray. Right-click for the app's own menu when available. Press **Ctrl + H**, click icons to change their visibility and choose **Done**.
+
+**Keyboard layout.** The current input language starts next to the speaker. Click the language to switch layouts in the active app. Right-click the input language for keyboard settings or a shortcut to **Panel layout**. In **Panel layout**, select **By sound**, **By clock** or **Separate**. The language of the Lunokray interface is a separate preference.
+
+**Joining and separating.** Move a button left or right to reorder it. Pull it away from its row and release to detach it. Hold it over a neighbour for about 0.4 seconds until the outline fills, then release. For the Dock, drag the Start button or the space between buttons. Dragging an app icon manages apps instead. Select the chain next to a row to connect it to the previous button or break that connection. **Join all** brings all blocks to the Dock's edge. **Separate all** preserves their order. The reset arrow restores the default layout.
+
+In **Panel layout**, drag an entire block to the opposite edge or choose the arrow next to its name. Press **Esc** during a drag to cancel. All blocks start at the bottom. Choosing the two-row preset puts Quick settings and the clock at the top. Switch off centering to expand the Dock into the launcher again. For keyboard control, press **Win + T**, use **Tab** or **Shift + Tab** to move between blocks, then **Alt + Shift + Left** or **Right** to move the focused item.
+
+**Dock groups.** Release quickly to reorder. Holding for about half a second groups compatible apps. Middle-click a group to open its grid at any time. A group that cannot fit inline switches to the grid. Dissolving a group restores its separate icons. Separate windows of the same app still follow the window grouping rule.
+
+**Clipboard.** Search with **Ctrl + F**. Use **Ctrl + P** to pin or unpin, **Enter** to copy, then **Ctrl + V** in the destination. Select **Pause** before copying sensitive information. This choice survives a restart. [Read about retention](privacy.md#clipboard).
+
+**Tray.** In management mode, select the icons to hide and click **Done**. Select them again to bring them back. In this mode, **Ctrl + Shift + H** restores all icons, including those of closed apps. A small clock marks a temporary choice. If Windows replaces that icon or cannot confirm its identity, it becomes visible again. Permanent choices use unique Windows identifiers.
+
 ## Find the controls
 
 **Compact islands** is on by default. Click the network icon to open Lunokray Quick settings. The bottom row contains **System tray icons**, the keyboard layout, **Workspaces**, **Today and shortcuts** and **Notifications**. Turn off **Compact islands** under **Language and interface** for the wider arrangement.
@@ -20,7 +40,7 @@ If another program has taken the quit shortcut, press **Win + R** and enter the 
 In **Look and behavior → Taskbar**, choose left or center alignment, window grouping, the displays that should carry the bar and which buttons to show. Search, Task View, Widgets and app activity indicators have their own options. Quick settings and notifications can open the corresponding Windows panels. **System tools** links to accessibility, input, device and app-permission settings.
 
 - Right-click the clock to show seconds or hide the date and time. Right-click the calendar icon to bring them back.
-- Click the narrow lower-right edge of a managed monitor to show the desktop. Click again to restore the windows. You can turn off that button under **Taskbar**.
+- Click the narrow lower-right edge to show the desktop. With every block at the top, use the upper-right edge. Click again to restore the windows. You can turn off that button under **Taskbar**.
 - Press **Esc** to leave a menu. When a Lunokray menu has focus, **Alt + F4** closes the menu and leaves the bar running.
 
 ## Find files and folders
@@ -107,6 +127,7 @@ The Win-key actions below apply when **Win opens the launcher** is on. Open **Lo
 | Enter, Esc | Confirm or leave navigation |
 | F5, Page Up, Page Down in the tray | Refresh or change pages |
 | Ctrl + Alt + , | Open Look and behavior |
+| Ctrl + Alt + V | Search, copy and pin clipboard text |
 | Ctrl + Alt + F10 | Temporarily show the Windows taskbar |
 | Ctrl + Alt + F12 | Quit Lunokray and restore the Windows taskbar |
 
@@ -118,10 +139,10 @@ Press **Ctrl + Alt + ,** and choose **Color and transparency** in **Look and beh
 
 ![Choosing a custom bar color and changing transparency](media/colors.png)
 
-1. Choose **All blocks**, **Apps**, **Player**, **Tray** or **Clock**. The choice follows the block if you move it.
+1. Choose **All blocks**, **Apps**, **Player**, **Tray** or **Clock**. The four color groups follow their buttons as you move them. Network, sound and the input language share the **Tray** color even when separated.
 2. Pick a swatch, enter a six-digit hex color such as `#32206E`, or use the rainbow strip and the color field above it. The field changes saturation from left to right and brightness from bottom to top.
 3. Drag **Transparency**. At **0%** the background is solid. At **100%** you see the desktop behind the icons. The buttons still work. You can use the wheel or arrow keys for one-percent steps. **Shift + Arrow** moves ten steps. **Esc** during a drag cancels that gesture.
-4. Choose **Done** to close. Changes are saved as you work. **Undo changes** restores all four blocks to their state when you opened the editor. **Use theme** returns the selected blocks to their theme background.
+4. Choose **Done** to close. Changes are saved as you work. **Undo changes** restores all four color groups to their state when you opened the editor. **Use theme** returns the selected blocks to their theme background.
 
 Color and transparency apply to the bar on every display. Changing a color keeps each block’s transparency, and changing transparency keeps its color. Desktop and File Explorer context menus and their submenus use the Dock’s color, transparency, accent and Glass settings. If your blocks have different colors, edit the Dock to change these menus. **Menu scale** also applies to them. **Accent** controls the highlights in the interface. With **Glass** on, a custom color keeps the glass edge.
 
@@ -139,12 +160,12 @@ Start with **Compact**, **Default** or **Large**, then adjust any of the six sli
 | Icon size | Resize Dock icons from 18 to 32 units before scaling. |
 | Icon spacing | Set the space between icons. The minimum grows for small icons to keep each one easy to click. |
 | Section spacing | Move the islands closer together or farther apart. |
-| Bottom margin | Leave up to 24 units below the bar, or set it to zero to reach the edge. |
+| Edge margin | Leave up to 24 units at each occupied edge, or set the gap to zero. |
 | Menu scale | Resize popup menus from 80% to 125%. This editor stays at a fixed size. |
 
 Drag a slider, scroll over its row or use the minus and plus buttons. **Tab** or **Up / Down** selects a row. **Left / Right** changes the value, and **Home / End** selects the minimum or maximum. Changes take effect immediately. **Esc** during a drag cancels that drag. **Undo changes** returns all six controls to their values when you opened the editor. **Done** closes it.
 
-With **Overlay windows** off, each managed display reserves space for the actual bar height and bottom margin. Resizing the bar updates the space available to maximized windows. **Overlay windows** lets a maximized window reach the bottom edge behind the bar. Automatic hiding also releases this space. When the reserved height changes, Lunokray adjusts matching maximized windows without activating them. Restored windows and snapped layouts keep their positions. Apps that manage their own window bounds can ignore the Windows work area.
+With **Overlay windows** off, each managed display reserves space for the actual bar height and margin on each occupied edge. Resizing the bar updates the space available to maximized windows. **Overlay windows** lets a maximized window extend behind the bar. Automatic hiding also releases this space. When the reserved height changes, Lunokray adjusts matching maximized windows without activating them. Restored windows and snapped layouts keep their positions. Apps that manage their own window bounds can ignore the Windows work area.
 
 ## Styles and pointers
 
@@ -175,7 +196,7 @@ Click the network icon. The controls available in Quick settings depend on the s
 - Open the network or Bluetooth card to inspect available details such as the network name, band, connected headphones or battery. Turning off Wi-Fi or Bluetooth and locking the PC require confirmation.
 - Night light and airplane mode open Windows settings. **Power** also offers brightness and sleep settings.
 - Open the tray from Quick settings, the upward arrow where visible or **Win + B**. Click an icon for its default action, right-click for its menu and use the wheel or arrow keys to browse. If a particular app requires a double-click, temporarily show the original Windows taskbar.
-- On desktop PCs, the compact status section shows the network and one speaker button. Laptops and tablets also show their battery, including while charging. Hover over the speaker to see a connected headset’s charge when available.
+- On desktop PCs, the compact status section starts with network, speaker and keyboard layout buttons. Laptops and tablets also show their battery, including while charging. Hover over the speaker to see a connected headset’s charge when available.
 - Click the speaker or open **Sound**. Select **Audio output** or **Microphone**, then choose the device. Changing tabs alone leaves your devices unchanged. A check mark identifies the current choice.
 - The selected device becomes the default for normal and multimedia use. Windows keeps its separate communications role. Apps with their own routing may continue using another device.
 - Scroll over the speaker to change master volume. Middle-click to mute or unmute. Right-click for sound settings and the mixer. Scroll over a running app's icon to change its own volume when it has an audio session.
@@ -207,11 +228,19 @@ Animation pauses on covered displays and can continue on a free display. Turn of
 
 ## Multiple displays, games and full-screen video
 
-By default, each managed display has a bar. Apps, pins, media controls, sound and settings are shared. Icons and layout adapt to the monitor's scale. Move the pointer to the desired display before pressing **Win**. If a menu is already open, click the desired button on the other bar to move there. Lunokray checks the layout when a monitor connects or disconnects. Unmanaged displays keep the Windows taskbar.
+By default, each managed display has a bar. Pins, media controls, sound and settings are shared. In **Look and behavior → Dock → Windows on taskbars**, choose **All windows**, **This display only** or **Primary and local**. The last option puts every window on the bar on the main display and local windows on each other bar. Icons and layout adapt to the monitor's scale. Move the pointer to the desired display before pressing **Win**. If a menu is already open, click the desired button on the other bar to move there. Lunokray checks the layout when a monitor connects or disconnects. Unmanaged displays keep the Windows taskbar.
 
-**Hide for full-screen apps** is on by default. A game or video covering the entire display hides that bar, including in borderless full-screen mode. Moving the pointer to the bottom edge keeps it hidden. Press **Win** to call the launcher, or leave full screen to restore the bar. Other monitors remain available.
+**Hide for full-screen apps** is on by default. A game or video covering the entire display hides that bar, including in borderless full-screen mode. Moving the pointer to an occupied edge keeps it hidden. Press **Win** to call the launcher, or leave full screen to restore the bar. Other monitors remain available.
 
-To hide the bar during ordinary desktop use, enable **Hide at the bottom edge**. Move the pointer to the bottom of the desired display to bring the bar back. This setting is off by default.
+To hide the bar during ordinary desktop use, enable **Auto-hide at the edge**. Point to an edge that holds blocks on that display to bring the bar back. This setting is off by default.
+
+## Dock and effects
+
+Press **Ctrl + Alt + ,** and choose **Dock** at the bottom of **Look and behavior**. The file shelf collects paths to items from different folders. Drop files onto its button or use **Add to shelf** on a local file. Dragging from the shelf copies files. Removing a shelf entry keeps the original. Press **Space** to preview a highlighted file or folder on the desktop or in Explorer, then **Esc** to close the preview. For PDF, office and video files, the preview shows a Windows thumbnail when available or file details.
+
+Open **Look and behavior → Player wave** or choose **Wave colors and strength** inside **Dock**. Pick a palette, then select any of its five colors. Drag the hue strip and color field or enter a six-digit HEX code. **Solid color** uses the selected color for the whole border. The pencil restores your last custom mix. **Reset** returns to Tide at 78% and keeps your mix. Use **--wave** to open this page on a running instance.
+
+**Liquid player border** follows the audio on the default Windows output while media is playing. Bass drives broad swells, midrange shapes the second current, and treble adds fine ripples. Drag **Strength** from 1% to 100% or use the mouse wheel over it. Click the slider, then press an arrow key for a one-point adjustment or hold **Shift** for five points. The sample in these settings continues without music. The actual player fades to rest on pause or silence. Enable both **Animations** and **Media on the bar**. A running instance also accepts **--dock** to open these settings and **--shelf** to toggle the file shelf.
 
 ## Music and lyrics
 
@@ -223,7 +252,7 @@ Open the player and click the quotation-mark icon. For a music track with a know
 
 ## Local video
 
-Open the player, choose **Open file** and select a video. Press **P** to toggle the floating mini-player. To start in the floating window, choose **Picture in Picture → Open video file**.
+Open the player, choose **Open file** and select a video. Hover over the player on the bar. The meter on the right fades into a Picture in Picture button. Click it to float your video and click it again to return to the original window size. In the video window, press **P** for the same action. To start in the floating window, choose **Picture in Picture → Open video file**.
 
 | Keys in the video window | Action |
 | --- | --- |
@@ -241,7 +270,7 @@ Files are ordered by name with numeric sorting, so episode 10 follows episode 9.
 
 ## Browser video and Picture in Picture
 
-1. Start a video. Lunokray updates the available media sources automatically. Click the small rectangle inside a larger rectangle beside the title to open Picture in Picture (PiP).
+1. Start a video. Lunokray updates the available media sources automatically. Hover over the player. When Lunokray identifies a video, the four meter bars fade into a Picture in Picture (PiP) button. Click it to float the video. For an audio-only session, the video button stays hidden.
 2. Click the title to see a preview and playback controls. A visible player can supply a live frame. A background tab may offer only cover art. For multiple sources, open **Choose player**, browse with the arrows or wheel, then click the preview or **Float video**.
 3. Click the PiP button again or choose **Back to tab** to end floating playback. The video continues in the browser.
 

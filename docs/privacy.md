@@ -1,4 +1,4 @@
-# How Lunokray 2.10.8 uses your data
+# How Lunokray 2.12.0 uses your data
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md)
 
@@ -13,12 +13,23 @@ The profile lives in `%LOCALAPPDATA%\Lunokray`. You can paste that path into Fil
 | `preferences.json` | Display language, panel styles, per-block colors and transparency, sizes and spacing, panel behavior, pointer and desktop menu options, notification preferences, and paths to selected wallpaper files |
 | `app-pins.json`, `Shortcuts\` | Pinned apps, app identifiers and copies of supported shortcuts. A shortcut can contain launch arguments. |
 | `icon-order.json`, `tray-order.json` | Ordering for app and tray icons |
+| `app-groups.json` | Group names, opening modes and member references |
+| `tray-hidden.json` | Numeric Windows identifiers for persistently hidden tray icons |
+| `clipboard-pins.dat` | Text you explicitly pin, protected for the current Windows user |
 | `workspaces.json` | Workspace names, shortcut and mute settings, executable paths or Windows app IDs, and saved window positions, states, display names, work areas and DPI |
 | `planner.json`, `planner.json.bak` | Notes, tasks, reminders, timer settings and a local backup |
 | `health.json` | Local diagnostics about the version, bar processes, displays, module status, rendering and session counters for desktop menu input, delivery recovery, menus shown and Windows fallbacks |
 | `startup-error.txt` | An error report if startup fails |
 
 File paths can include your Windows user name and folder names. Keep the profile private. Before reporting a bug, remove personal details from any screenshots or excerpts you share. Paths to apps, media and wallpapers can change when you move to another PC.
+
+## Clipboard
+
+Local text history is on by default. Press **Ctrl + Alt + V** and select **Pause** to turn off collection. The setting persists when you restart. Lunokray starts at the current clipboard sequence and watches for new copies only. It never imports Windows clipboard history. The panel retains up to 30 recent items in memory until you quit. You can clear the recent list separately. Entries are limited to 16 KiB of UTF-8 text. File drops and unsupported formats are skipped.
+
+You can save up to 24 items by explicitly pinning them. Lunokray uses Windows Data Protection in current-user scope before writing the file. A process running as you may be able to read these pins. Unpinning an item removes it from the stored list and returns it to recent items. Removing the last pin deletes the file. A failed write leaves existing pins intact.
+
+Lunokray respects supported clipboard history exclusion flags. Some applications leave these flags unset even for sensitive text. Pause collection before copying anything you want to keep out of the list. Clearing this list leaves the active clipboard and Windows clipboard history alone.
 
 ## Windows integration
 
@@ -44,7 +55,9 @@ Workspace muting suppresses Lunokray notification banners and reminder sounds wh
 
 Windows media sessions supply playback metadata. Browser integration can use controls that the browser exposes through Windows accessibility APIs, visible episode labels and video frames for previews. **Area** mirrors the selected region in a floating window. Check the selection before sharing your screen. Browser integration requires no extension.
 
-The level meter uses readings from the selected output device. It reflects all audio on that output. It does not record audio or require the microphone. Local video, wallpapers and timed lyrics are read from files you select.
+While a player is active and the taskbar is visible, the optional liquid border reads the default multimedia output with Windows WASAPI loopback. It processes the shared playback mix locally, including other apps on that device. Audio packets are released after measuring level, bass, midrange and treble. No audio is stored on disk, sent over the network or read from a microphone. When loopback is unavailable, the effect uses the output level meter. Turn off **Liquid player border** in **Dock** to stop loopback analysis. The labeled preview in settings can animate without sound.
+
+The file shelf holds paths in memory until you clear it or quit. The text history described above is separate. The Space preview checks local files and folders and can use thumbnails cached by Windows. Local video, wallpapers and timed lyrics are read from files you select.
 
 **Search LRCLIB** sends the current song title and artist to [LRCLIB](https://lrclib.net/) when you select that command. Opening a local `.lrc` file avoids the lookup. Windows and the relevant applications handle requests to open web pages, widgets, system settings and external apps.
 

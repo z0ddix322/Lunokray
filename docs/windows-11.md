@@ -1,4 +1,4 @@
-# Windows 11 taskbar behavior in Lunokray 2.10.8
+# Windows 11 taskbar behavior in Lunokray 2.12.0
 
 [Project](../README.md) · [User guide](guide.md) · [Build and test](build.md) · [Privacy](privacy.md)
 
@@ -17,6 +17,7 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | Pin by dragging | Drop a local EXE, LNK, supported Steam game shortcut or Windows Apps folder item on the Dock. Drag items from the launcher, search or **All windows** onto the pin strip. |
 | Unpin | Right-click an app and choose **Unpin from taskbar**. Lunokray stores its own changes locally and leaves Windows pins intact. |
 | Reorder | Drag along the row. Hold **Ctrl** to swap two icons or press **Esc** to cancel. The launcher and Dock keep separate orders. |
+| Group different apps | Hold one Dock icon over another until the ring fills, then release. Right-click the group to change its name, members or view. **Combine windows** separately controls windows of the same app. |
 | Drop a document into an app | Hold it over an icon or thumbnail, wait for the window to appear, then drop it inside the window. The destination app must accept that file and the current privilege level. |
 | Find overflow apps | The Dock fits up to 12 buttons. When space runs out, the last button opens the overflow list. Right-click a hidden app and choose **Show in Dock** to exchange it with the last visible app. |
 
@@ -44,17 +45,17 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | --- | --- |
 | Notifications and Quick settings | Choose Lunokray or Windows for the corresponding buttons. **Win + N** and **Win + A** still open the Windows panels. Reading other apps' notifications in Lunokray requires permission. |
 | Find moved controls | **Compact islands** is on by default. Open Lunokray Quick settings for hidden tray icons, the keyboard layout, Workspaces, Today and notifications in its bottom row. |
-| Open the tray | Use the upward arrow where visible, the Quick settings shortcut or **Win + B**. Click for the app's default action or right-click for its menu. You can reorder icons. Explorer determines which icons and images are available. |
+| Open the tray | Use the upward arrow where visible, the Quick settings shortcut or **Win + B**. Click for the app's default action or right-click for its menu. You can reorder icons. Press **Ctrl + H**, click the icons to hide and select **Done**. A small clock marks a temporary choice. Explorer determines which icons and images are available. |
 | Double-click a tray icon | Some apps receive two single clicks. If an app requires a double-click, temporarily show the native taskbar with **Ctrl + Alt + F10**. |
 | Check battery status | The compact bar shows system charge on laptops and tablets. On a desktop PC it omits the power icon. Headset charge appears in the speaker tooltip when available. |
 | Change audio devices | Click the speaker to choose a playback device or microphone. Right-click for mixer commands. Scroll over an app icon to adjust its active audio session. |
 | Manage Wi-Fi, Bluetooth, power and brightness | Direct controls depend on hardware, drivers and current connectivity. Other commands open Windows Settings. |
 | Adjust the clock or open the calendar | Right-click the clock for seconds, date and time visibility and Windows settings. Lunokray supplies a local calendar and reminders. |
-| Change the keyboard layout | Use the layout button. Its context menu opens Windows language settings. The bar's display language is a separate choice. |
-| Show desktop | Click the narrow lower-right edge of a managed monitor. You can turn the button off under **Taskbar**. **Win + D** remains a Windows shortcut. |
-| Change position or size | Align the bar to the left or center. Maximized windows leave room for its actual height on each managed display. **Overlay windows** and automatic hiding let the desktop use the full height. |
+| Change the keyboard layout | Use the layout button. Right-click it for Windows language settings or **Panel layout**. Drag it onto the clock and hold until the outline fills to join them. The bar's display language is a separate choice. |
+| Show desktop | Click the narrow lower-right edge of a managed monitor. If every block is at the top, use the upper-right edge. You can turn the button off under **Taskbar**. **Win + D** remains a Windows shortcut. |
+| Change position or size | Open **Panel layout** to join buttons, separate them or move them between the top and bottom edges. Align the bar to the left or center. Maximized windows leave room for its actual height on each managed display. **Overlay windows** and automatic hiding let the desktop use the full height. |
 | Play full-screen video or games | A borderless window covering the full display also qualifies. A standard maximized window that only fills the work area leaves the bar visible. |
-| Use multiple monitors | Show the bar on all managed displays or just the main one. Each display has its own DPI, layout and full-screen detection. All bars share the same app list and order. |
+| Use multiple monitors | Show the bar on all managed displays or just the main one. Each display has its own DPI, layout and full-screen detection. Pins are shared. **Dock → Windows on taskbars** controls which running windows each bar shows. |
 | Open touch and accessibility tools | **System tools** links to keyboard, accessibility, focus, device and app-permission settings. The tablet touchpad, pen menu and Windows recording or casting indicators are not fully replicated. |
 
 ## Workspace shortcuts and recovery
