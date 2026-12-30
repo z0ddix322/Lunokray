@@ -1,6 +1,6 @@
 //! Native backend for the guard. Read only the icon's own bitmaps, never the
 //! framebuffer, a theme file or the user's saved scheme.
-use super::{Desktop, Kind};
+use super::{Cause, Desktop, Issue, Kind};
 use crate::pointers::native::{self, Bitmap, Owned};
 use windows::Win32::{
     Foundation::HANDLE,
@@ -8,7 +8,7 @@ use windows::Win32::{
     UI::{HiDpi::GetDpiForSystem, WindowsAndMessaging::*},
 };
 
-pub(super) struct Windows;
+pub(super) struct Windows(pub(super) crate::pointers::Design);
 
 #[derive(PartialEq, Eq)]
 struct Plane {
@@ -131,19 +131,29 @@ impl Desktop for Windows {
         shape(cursor.0)
     }
 
-    fn design(&self, role: Kind, original: &Shape) -> Option<Owned> {
+    fn dimensions(shape: &Shape) -> (i32, i32) {
+        (shape.mask.width, shape.mask.height)
+    }
+
+    fn design(&self, role: Kind, original: &Shape) -> Result<Owned, Issue> {
         let size = original.mask.width;
         let height = original.mask.height;
         let regular = match &original.color {
             Some(color) => color.width == size && color.height == size && height == size,
             None => height == size * 2,
         };
-        // Leave nonstandard/large accessibility pointers untouched.
+        // Preserve the user's large or nonstandard accessibility cursors.
         let nominal = unsafe { GetDpiForSystem() }.div_ceil(3);
         if !regular || size < 16 || size as u32 > nominal + 8 {
-            return None;
+            return Err(Issue::at(Cause::UnsupportedShape, role).dimensions(size, height));
         }
-        native::cursor(role, size as u32, 0)
+        let failure = Issue::at(Cause::DesignCopy, role).dimensions(size, height);
+        let design = native::styled(role, self.0.pixels(size as u32), 0, self.0).ok_or(failure)?;
+        let copy = duplicate(design.0).ok_or(failure)?;
+        if shape(copy.0).ok_or(failure)? != shape(design.0).ok_or(failure)? {
+            return Err(failure);
+        }
+        Ok(design)
     }
 
     fn current(&self, role: Kind) -> Option<Shape> {
@@ -172,6 +182,46 @@ impl Desktop for Windows {
 mod tests {
     use super::*;
     use crate::pointers::art;
+    #[test]
+    #[ignore = "read-only check of the user's current system shapes, never calls SetSystemCursor"]
+    fn inspect_original_cursors_and_prepare_designs() {
+        let desktop = Windows(Default::default());
+        assert!(
+            desktop.permitted(),
+            "system pointer override is suspended for accessibility"
+        );
+        for kind in super::super::ROLES {
+            let original = desktop.snapshot(kind).expect("independent snapshot");
+            let before = desktop.shape(&original).expect("cursor planes");
+            println!(
+                "{kind:?} source {} x {}",
+                before.mask.width, before.mask.height
+            );
+            assert!(
+                desktop.current(kind).as_ref() == Some(&before),
+                "{kind:?} does not match"
+            );
+            let second = duplicate(original.0).expect("restoration copy");
+            assert!(
+                shape(second.0).as_ref() == Some(&before),
+                "lossy restore for {kind:?}"
+            );
+            for scale in [75, 100, 125, 150, 175, 200] {
+                let d = Windows(crate::pointers::Design {
+                    scale,
+                    ..Default::default()
+                });
+                let sample = d
+                    .design(kind, &before)
+                    .expect("cursor render and duplicate");
+                let actual = shape(sample.0).unwrap();
+                let side = d.0.pixels(before.mask.width as u32);
+                assert_eq!(actual.mask.width, side as i32);
+                assert_eq!((actual.x, actual.y), kind.hotspot(side));
+            }
+            assert!(desktop.current(kind).as_ref() == Some(&before));
+        }
+    }
 
     #[test]
     fn supported_role_ids_are_exact_and_match_their_loading_constants() {

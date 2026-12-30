@@ -1,4 +1,4 @@
-# Lunokray 2.9.0 user guide
+# Lunokray 2.10.7 user guide
 
 Lunokray gives you a Dock, an app launcher, Quick settings, media controls, a calendar and optional live wallpaper on Windows 11.
 
@@ -22,6 +22,16 @@ In **Look and behavior → Taskbar**, choose left or center alignment, window gr
 - Right-click the clock to show seconds or hide the date and time. Right-click the calendar icon to bring them back.
 - Click the narrow lower-right edge of a managed monitor to show the desktop. Click again to restore the windows. You can turn off that button under **Taskbar**.
 - Press **Esc** to leave a menu. When a Lunokray menu has focus, **Alt + F4** closes the menu and leaves the bar running.
+
+## Find files and folders
+
+Press **Win** or use the local search button. Type at least two characters, or one Chinese character. Try `budget march`, `*.pdf` or `notes .txt`. The words can be in any order. If the keyboard layout is wrong, search also checks the corresponding English or Russian keystrokes.
+
+- Choose **Files** to hide apps, tools and open windows. **All** brings those results back.
+- Use the arrow keys to select a result. **Enter** opens it. **Ctrl + Enter**, a right-click or **Open file location** selects the item in File Explorer. The second line of each match shows its parent folder.
+- **F5** refreshes the results. **Esc** clears the query. A second press closes the menu.
+
+Lunokray searches the current user’s folders and accessible fixed local drives in the background. Results arrive as the search proceeds. The best 60 file and folder matches are shown. Search skips system and temporary folders, other user profiles, hidden items, caches, links to other directories, network storage and files that would need a cloud download. It reads names and file attributes. Closing search cancels the scan and clears its short-lived directory cache.
 
 ## Pin and arrange apps
 
@@ -50,12 +60,14 @@ Hover over a running app to see one thumbnail per window. Duplicate titles are n
 
 ### Right-click actions
 
-- **Start** opens Windows tools. Right-click the divider inside the Dock for Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles** and **Size and spacing**. The space between two islands belongs to the desktop.
+- **Start** opens Windows tools. Right-click the divider inside the Dock for Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles**, **Color and transparency** and **Size and spacing**. The space between two islands belongs to the desktop.
 - **An app icon** offers pinning, window and launch actions. Depending on the app, you can open its location, inspect properties or request administrator privileges through Windows. Shift-click or middle-click an icon to request another window.
 - **Shift + right-click** opens commands for a window or group. Right-click an individual thumbnail to address only that window.
 - **Recent files** asks Windows for documents associated with the selected app. Some apps maintain separate lists that Windows does not expose.
 - **The speaker, network, clock, layout, power, notifications and Bluetooth** each have context-specific controls. Right-clicking an icon inside the tray opens that app's own menu.
-- **Desktop context menu** is optional under **Language and interface**. It opens after you release the right button on the desktop background or a supported desktop item. Hold **Shift** before pressing the right button for the Windows menu or a Windows right-button drag. File Explorer windows keep their usual menus. If Lunokray cannot verify the selection in time, Windows handles the menu.
+- Turn on **Desktop and file menus** in **Language and interface** to open Lunokray on the desktop and in File Explorer. Right-click a file, shortcut, folder or blank space in the file list. Right-clicking an item in an existing selection keeps the group selected. **New** and **Paste** on blank space target the current folder. If you switch tabs or change the selection, the original command is cancelled.
+- To cancel a desktop icon drag, press the right button while holding the left one. Release both buttons to see the original icon’s menu near the pointer. The menu closes if the original selection or location can no longer be confirmed.
+- Choose **Windows menu** to reach shell extensions. For the standard menu or a right-button drag, hold **Shift** before pressing the right button. Windows still handles unsupported views, uncertain targets and groups of more than 32 items.
 
 ## Set up a workspace
 
@@ -98,9 +110,22 @@ The Win-key actions below apply when **Win opens the launcher** is on. Open **Lo
 
 Windows keeps **Win + E**, **Win + D**, **Win + S**, **Win + Tab**, **Win + A** and **Win + N**.
 
+## Color and transparency
+
+Press **Ctrl + Alt + ,** and choose **Color and transparency** in **Look and behavior**. You can also right-click the divider inside the Dock. The editor floats above the bar so you can keep an eye on the result.
+
+![Choosing a custom bar color and changing transparency](media/colors.png)
+
+1. Choose **All blocks**, **Apps**, **Player**, **Tray** or **Clock**. The choice follows the block if you move it.
+2. Pick a swatch, enter a six-digit hex color such as `#32206E`, or use the rainbow strip and the color field above it. The field changes saturation from left to right and brightness from bottom to top.
+3. Drag **Transparency**. At **0%** the background is solid. At **100%** you see the desktop behind the icons. The buttons still work. You can use the wheel or arrow keys for one-percent steps. **Shift + Arrow** moves ten steps. **Esc** during a drag cancels that gesture.
+4. Choose **Done** to close. Changes are saved as you work. **Undo changes** restores all four blocks to their state when you opened the editor. **Use theme** returns the selected blocks to their theme background.
+
+Color and transparency apply to the bar on every display. Changing a color keeps each block’s transparency, and changing transparency keeps its color. Desktop and File Explorer context menus and their submenus use the Dock’s color, transparency, accent and Glass settings. If your blocks have different colors, edit the Dock to change these menus. **Menu scale** also applies to them. **Accent** controls the highlights in the interface. With **Glass** on, a custom color keeps the glass edge.
+
 ## Size and spacing
 
-Press **Ctrl + Alt + ,** and choose **Size and spacing** below **Language and interface**. Right-clicking a divider inside the Dock gives you a shortcut to the same page. The editor stays in place while you change the bar.
+Press **Ctrl + Alt + ,** and choose **Size and spacing** below **Color and transparency**. Right-clicking a divider inside the Dock gives you a shortcut to the same page. The editor stays in place while you change the bar.
 
 ![Look and behavior and the six live size controls](media/sizing.png)
 
@@ -117,6 +142,8 @@ Start with **Compact**, **Default** or **Large**, then adjust any of the six sli
 
 Drag a slider, scroll over its row or use the minus and plus buttons. **Tab** or **Up / Down** selects a row. **Left / Right** changes the value, and **Home / End** selects the minimum or maximum. Changes take effect immediately. **Esc** during a drag cancels that drag. **Undo changes** returns all six controls to their values when you opened the editor. **Done** closes it.
 
+With **Overlay windows** off, each managed display reserves space for the actual bar height and bottom margin. Resizing the bar updates the space available to maximized windows. **Overlay windows** lets a maximized window reach the bottom edge behind the bar. Automatic hiding also releases this space. When the reserved height changes, Lunokray adjusts matching maximized windows without activating them. Restored windows and snapped layouts keep their positions. Apps that manage their own window bounds can ignore the Windows work area.
+
 ## Styles and pointers
 
 Press **Ctrl + Alt + ,** to open **Look and behavior**. Click the **Panel styles** label above the color swatches. You can also right-click a divider inside the Dock and choose **Panel styles**.
@@ -125,15 +152,19 @@ To reproduce the Quick settings layout in the project screenshots, select **Sett
 
 ![From Look and behavior to Arctic in three steps, with the controls highlighted](media/gallery.png)
 
-Choose another panel at the top, such as **Player**, and use the arrows, dots or mouse wheel to try seven designs. The gallery applies each choice to that panel as you browse. **Apply to all** asks for confirmation before replacing any other custom choices.
+Choose another panel at the top, such as **Player**, and click either neighboring preview to try the next style. The arrows, dots and mouse wheel also let you browse all seven designs. The gallery applies each choice to that panel as you browse. **Apply to all** asks for confirmation before replacing any other custom choices.
 
-With Lunokray running, shortcuts that invoke `Lunokray.exe --gallery` and `Lunokray.exe --sizes` open the two pages directly.
+With Lunokray running, use `Lunokray.exe --gallery`, `Lunokray.exe --colors` or `Lunokray.exe --sizes` to open a page directly.
 
 Use the small control at the right of the theme row for the detailed editor. Select a whole section or one menu. **Wallpaper backdrop** uses the current wallpaper thumbnail where available. **Inherit** returns a menu to its section's style. In the editor, click **Apply** to keep changes or go back to discard the preview.
 
-Choose **Spring** or **Gentle** under **Animations**. The switch turns transitions off. When Windows and the app allow it, minimizing and restoring moves a window toward or away from its icon. Clicking again reverses the motion.
+Click the mode name under **Animations** to cycle between **Dynamic**, **Gentle** and **Spring**. In **Spring**, menus expand from the bar and settle back into position. A block lifts slightly as you drag it. If the desktop menu is enabled and Windows allows animations, it opens from the click point. The switch turns transitions off. When Windows and the app allow it, minimizing and restoring moves a window toward or away from its icon. Clicking again reverses the motion.
 
-In **Language and interface**, hover over the **Lunokray pointers** samples. These pointers apply inside Lunokray by default. **Use across Windows** asks for confirmation before temporarily changing the Windows pointers. Turn it off or quit Lunokray to restore the previous scheme.
+In **Look and behavior → Pointers**, hover over the 17 samples, choose **Lunokray**, **Dark**, **Accent** or **Aqua**, and adjust the size from 75% to 200%. The default white set matches the gallery. The motion switch controls animation inside Lunokray.
+
+Choose **Lunokray** to use the shapes on the bar, in menus and in the player. **All Windows** asks for confirmation before replacing 13 shared pointers for this session. Apps can draw their own pointers. Turn the option off, pause Lunokray or quit to restore the previous system shapes.
+
+The system pointers appear shortly after the bar starts. If Windows briefly cannot read a cursor, Lunokray checks it again without writing to that role. Changing the system scheme suspends the override. Use **Try again** on the Pointers page to apply your chosen style again. You can also run `Lunokray.exe --retry-pointers` while the bar is running. It works only if you previously confirmed **All Windows** and the replacement was interrupted. It leaves an active scheme alone.
 
 ## Quick settings, tray and audio
 
@@ -142,6 +173,7 @@ Click the network icon. The controls available in Quick settings depend on the s
 - Open the network or Bluetooth card to inspect available details such as the network name, band, connected headphones or battery. Turning off Wi-Fi or Bluetooth and locking the PC require confirmation.
 - Night light and airplane mode open Windows settings. **Power** also offers brightness and sleep settings.
 - Open the tray from Quick settings, the upward arrow where visible or **Win + B**. Click an icon for its default action, right-click for its menu and use the wheel or arrow keys to browse. If a particular app requires a double-click, temporarily show the original Windows taskbar.
+- On desktop PCs, the compact status section shows the network and one speaker button. Laptops and tablets also show their battery, including while charging. Hover over the speaker to see a connected headset’s charge when available.
 - Click the speaker or open **Sound**. Select **Audio output** or **Microphone**, then choose the device. Changing tabs alone leaves your devices unchanged. A check mark identifies the current choice.
 - The selected device becomes the default for normal and multimedia use. Windows keeps its separate communications role. Apps with their own routing may continue using another device.
 - Scroll over the speaker to change master volume. Middle-click to mute or unmute. Right-click for sound settings and the mixer. Scroll over a running app's icon to change its own volume when it has an audio session.
@@ -152,15 +184,17 @@ Open the calendar and enter a task with a time, such as **Dentist tomorrow at 15
 
 The calendar understands **today**, **tomorrow** and **the day after tomorrow**, as well as their Russian and Simplified Chinese equivalents. For example, **明天15:00看牙** schedules the same reminder. Date words are interpreted in new timed tasks. When you edit an existing title, those words remain part of the title.
 
-The bell opens notifications. Local reminders and completed timers appear here. Click a banner to open the list. Its **×** dismisses just the banner. Select a reminder to open the corresponding day.
+The bell opens your notification history. Click a calendar banner to open its day or a timer banner to open the clock. The **×** dismisses just the banner. A notification from another app can open its matching window or registered app. Use the info button on a banner or row to read the message. A single complete HTTPS link in the text gets a separate button labeled with its domain. Windows may withhold the link to a specific conversation or page.
 
-In **Notifications → Sources**, turn off banners or ask Windows for permission to show other apps' notifications. Windows may decline the request. An external banner shows the app name and a generic message. The list retains up to 32 entries in memory until you quit. Clearing it preserves Windows notification history, tasks and timer data.
+In **Notifications → Sources**, enable banners and grant Windows notification access if available. The list retains up to 32 entries in memory per source group. Clearing it preserves Windows notification history, tasks and timer data.
+
+Windows displays app banners by default. Confirm **Only Lunokray banners** to temporarily hide Windows pop-ups from eligible apps while the listener is available. The replacement shows the source name and a generic message. New or protected sources, system alerts and apps with unsupported settings keep their Windows behavior. Lunokray skips its own banner when Windows is responsible. This setting applies to an entire app, so different notification types from one sender share a setting. Turn it off, pause Lunokray or quit to release the changes.
 
 ## Glass and live wallpaper
 
 Press **Ctrl + Alt + ,** and choose **Glass and wallpaper**.
 
-- **Glass** adds transparency and highlights. Choose **Light** for more transparency or **Dense** for light backgrounds. Turn it off for a solid fill.
+- **Glass** adds highlights. Choose **Light** or **Dense** for theme backgrounds. Your chosen custom color and transparency apply to the bar and its open panels at every Glass level. Select **Use theme** to return to the theme fill.
 - **Live wallpaper** uses one selection across monitors. Choose **Aurora**, **Sunset**, **Sapphire** or **Snow**. Set the animation speed or pause it.
 - **Snow** is a winter landscape with a cabin. Turn off **Falling snow** to keep the landscape alone. Other scenes and custom wallpapers share a separate snow switch.
 - Choose **Add your own** and select a local image or video. Hold **Ctrl** to select several. The first becomes active and the others appear in **My wallpapers**. Removing a list entry leaves the file on disk. Add a file again after moving or renaming it.

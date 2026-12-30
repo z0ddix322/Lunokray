@@ -1,4 +1,4 @@
-# Build and test Lunokray 2.9.0
+# Build and test Lunokray 2.10.7
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md) · [Privacy](privacy.md)
 
@@ -16,7 +16,7 @@ cargo build --release --locked -j 1
 
 Check that the reported host is `x86_64-pc-windows-gnu`. With Cargo's default target directory, the release binary is `target\release\Lunokray.exe`. If you use an explicit Cargo target, look under the matching target triple. The lockfile pins dependency versions. Add `--offline` if the required dependencies are already cached.
 
-The release ZIP contains `Lunokray.exe`, this repository's `docs/guide.md` renamed to `Guide.md`, and `THIRD-PARTY-NOTICES.txt` at the archive root. The executable is also distributed separately. Leave the optional `review` feature off for release builds.
+The release ZIP contains `Lunokray.exe`, this repository's `docs/guide.md` renamed to `Guide.md`, and `THIRD-PARTY-NOTICES.txt` at the archive root. The `media` folder contains the guide illustrations. The executable is also distributed separately. Leave the optional `review` feature off for release builds.
 
 ## Check the source
 
@@ -61,7 +61,13 @@ if ($run.ExitCode -ne 0) { throw "Window test failed" }
 Get-Content -LiteralPath (Join-Path $dir 'acceptance.txt') -Encoding UTF8
 ```
 
-The private desktop test also opens the menu on a real layered window, checks right and left clicks in sequence and verifies mouse capture is released. It stops before invoking any Shell action. The optional `--check-menu` switch tests listener startup, desktop geometry, initial render and shutdown with event interception disabled.
+On the private desktop, the test opens a real layered window, checks 12 right clicks in one spot followed by a left click, and verifies that mouse capture is released. It exercises a separate Explorer view with two temporary files and one folder. Check `private-folder-test.txt` for `PASS` and `private-hit.json` for three unique selections and zero refusals. The test selects each item by its label, preserves a multiple selection when clicking its members and clears it for the background menu. It never invokes a file command.
+
+For a read-only check on the interactive desktop, run the review build with `--check-menu` in an empty working directory. Inspect `desktop-route.json` for desktop icon and background hits. To include an open File Explorer tab, set the process variable `LUNOKRAY_MENU_FIXTURE` to the absolute path of a test directory already open in that tab. The additional `explorer-route.json` report distinguishes direct list queries from exposed screen points. A covered window can still return direct hits. The check leaves interception disabled, does not move the cursor or change the selection, and does not display a menu.
+
+After actual clicks, run `Lunokray.exe --status` and inspect `DesktopClicks` in `health.json`. `Desktop` and `Explorer` count presses by location. Compare `Claimed`, `Released`, `Shown` and `Fallbacks`. `FileMenus` counts menus shown for selections in either location. `Reasons` breaks down fallbacks without recording filenames. Repeated clicks on a visible menu can count as `Dismissed`. `Responding` indicates that the current listener has received input. `Recoveries` counts restarts after missed motion.
+
+For a desktop icon drag, compare `DragRequests`, `DragSources`, `DragPopups` and `DragShown`. A popup count of zero is normal when Explorer cancels without showing its own menu. The private window test uses a separate native popup with no file commands. Inspect `drag-popup.txt` for the verified owner, the return value and the cancellation time.
 
 The `--check-ui` check creates temporary windows on a separate noninteractive Win32 desktop. Secondary-display scenarios require a second physical display. Sample renders cannot establish whether a browser exposes a particular player command, whether a monitor supports brightness control or whether Windows grants notification access.
 
@@ -74,8 +80,8 @@ The `--check-ui` check creates temporary windows on a separate noninteractive Wi
 | Hotkeys, focus, taskbar controls and tray | `src/keys.rs`, `src/taskbar/`, `src/tray/` |
 | Languages, display options and pointer schemes | `src/i18n.rs`, `src/i18n/`, `src/personal.rs`, `src/pointers.rs` |
 | Workspaces and layouts | `src/workspaces.rs`, `src/workspaces/` |
-| Optional desktop menus | `src/desktop_menu.rs`, `src/desktop_menu/` |
-| Rendering, sizing, panel styles and window animation | `src/draw.rs`, `src/layout.rs`, `src/sizing.rs`, `src/sizing/`, `src/themes.rs`, `src/window_fx.rs` |
+| Desktop and File Explorer menus | `src/desktop_menu.rs`, `src/desktop_menu/` |
+| Rendering, sizing, panel styles and window animation | `src/draw.rs`, `src/layout.rs`, `src/sizing.rs`, `src/sizing/`, `src/panel_color.rs`, `src/panel_color/`, `src/themes.rs`, `src/window_fx.rs` |
 | Live wallpaper | `src/wallpaper.rs`, `src/scenery.hlsl` |
 | Audio devices, media sessions and video | `src/sound.rs`, `src/outputs.rs`, `src/video.rs`, `src/browser.rs` |
 | Calendar, reminders and notifications | `src/planner.rs`, `src/notices.rs`, `src/banner.rs` |

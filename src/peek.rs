@@ -564,6 +564,9 @@ impl Bar {
                 ui.pressed = press.target.id.clone();
             }
             p.draw(&mut ui, self.hwnd.is_invalid() && self.safe && !self.review);
+            if let Some(tint) = self.cfg.panel_colors.sections[crate::layout::APPS] {
+                tint.page(&mut ui);
+            }
             p.layer = Some(self.renderer.texture(ui, 0., &mut self.editor)?);
             p.refresh = false;
         }

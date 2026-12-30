@@ -612,39 +612,63 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     ui.button("s:themes", 316., 105., 41., 28., 13., "Темы блоков и цвет");
     ui.icon(320., 106., 33., 27., "\u{e9e9}", 15., WHITE);
     let labels = ACCENT_NAMES;
-    for (i, c) in COLORS.iter().enumerate() {
-        let x = 10. + i as f32 * 42.5;
-        ui.button(&format!("s:accent{i}"), x, 133., 42., 38., 13., labels[i]);
-        ui.rect(x + 7.5, 138.5, 27., 27., 13.5, *c);
-        if i == o.accent {
-            ui.icon(x, 133., 42., 38., "\u{e73e}", 14., INK);
-        }
-    }
-    ui.rect(0., 186., 360., 36., 15., CARD);
-    ui.button(
-        "s:personal",
-        0.,
-        186.,
-        360.,
-        36.,
-        15.,
-        "Язык, курсор и меню рабочего стола",
-    );
-    ui.icon(9., 186., 30., 36., "\u{e774}", 15., ui.accent);
-    ui.text(44., 186., 189., 36., "Язык и интерфейс", 13.4, WHITE, 600);
-    ui.raw_center(
-        234.,
-        186.,
-        88.,
-        36.,
-        crate::i18n::language().label(),
-        12.4,
+    ui.raw_text(
+        16.,
+        133.,
+        64.,
+        38.,
+        pick("Акцент", "Accent", "强调色"),
+        12.6,
         GREY,
         500,
     );
-    ui.icon(322., 186., 31., 36., "\u{e76c}", 13., WHITE);
-    ui.rect(0., 229., 360., 275., 18., CARD);
+    for (i, c) in COLORS.iter().enumerate() {
+        let x = 72. + i as f32 * 35.;
+        ui.round_button(
+            &format!("s:accent{i}"),
+            Rect::new(x, 133., 35., 38.),
+            32.,
+            labels[i],
+        );
+        ui.rect(x + 5.5, 140., 24., 24., 12., *c);
+        if i == o.accent {
+            ui.icon(x, 133., 35., 38., "\u{e73e}", 14., INK);
+        }
+    }
+    for (x, w, id, label, icon) in [
+        (
+            0.,
+            207.,
+            "s:personal",
+            pick("Язык и интерфейс", "Language and UI", "语言与界面"),
+            "\u{e774}",
+        ),
+        (
+            214.,
+            146.,
+            "s:pointers",
+            pick("Курсоры", "Pointers", "鼠标指针"),
+            "\u{e7c9}",
+        ),
+    ] {
+        ui.rect(x, 186., w, 36., 15., CARD);
+        ui.raw_button(id, x, 186., w, 36., 15., label);
+        ui.icon(x + 6., 186., 30., 36., icon, 15., ui.accent);
+        ui.raw_text(x + 37., 186., w - 64., 36., label, 13.2, WHITE, 600);
+        ui.icon(x + w - 30., 186., 26., 36., "\u{e76c}", 12., GREY);
+    }
+    ui.rect(0., 229., 360., 335., 18., CARD);
     for (i, (id, icon, label, on)) in [
+        (
+            "s:colors",
+            "\u{e790}",
+            pick(
+                "Цвет и прозрачность",
+                "Color and transparency",
+                "颜色与透明度",
+            ),
+            true,
+        ),
         (
             "s:sizes",
             "\u{e9e9}",
@@ -655,6 +679,7 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
         ("s:motion", "\u{e945}", "Плавные переходы", o.motion),
         ("s:player", "\u{e8d6}", "Музыка и видео на панели", o.music),
         ("s:seconds", "\u{e823}", "Секунды на часах", o.seconds),
+        ("s:overlay", "\u{e8a9}", "Поверх окон", o.overlay_windows),
         (
             "s:autohide",
             "\u{e70d}",
@@ -679,24 +704,29 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .enumerate()
     {
         let y = 231.5 + 30. * i as f32;
-        if id == "s:sizes" {
+        if matches!(id, "s:sizes" | "s:colors") {
             ui.raw_button(id, 3., y, 354., 30., 13., "");
             ui.icon(12., y, 25., 30., icon, 15., ui.accent);
             ui.raw_text(44., y, 212., 30., label, 13.5, WHITE, 600);
-            ui.raw_center(
-                257.,
-                y,
-                62.,
-                30.,
-                &format!("{}%", o.sizes.panel),
-                12.8,
-                ui.accent,
-                600,
-            );
+            if id == "s:colors" {
+                crate::panel_color::entry(ui, o, y);
+            } else {
+                ui.raw_center(
+                    257.,
+                    y,
+                    62.,
+                    30.,
+                    &format!("{}%", o.sizes.panel),
+                    12.8,
+                    ui.accent,
+                    600,
+                );
+            }
             ui.icon(322., y, 31., 30., "\u{e76c}", 13., WHITE);
             continue;
         }
         let tip = match id {
+            "s:overlay" => "Развёрнутые окна займут весь экран за панелью",
             "s:autohide" => "Подведите курсор к нижнему краю, чтобы показать панель",
             "s:games" => "Скрывать на экране с полноэкранным видео или игрой",
             _ => label,
@@ -728,6 +758,8 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
                 26.,
                 if o.calm {
                     "Спокойно"
+                } else if o.spring {
+                    "Пружина"
                 } else {
                     "Динамично"
                 },
@@ -792,11 +824,11 @@ pub fn appearance(ui: &mut Ui, o: &Config, login: bool, wall: &crate::wallpaper:
     .enumerate()
     {
         let x = 122. * i as f32;
-        ui.rect(x, 511., 116., 44., 15., CARD);
-        ui.button(id, x, 511., 116., 44., 15., tip);
+        ui.rect(x, 571., 116., 44., 15., CARD);
+        ui.button(id, x, 571., 116., 44., 15., tip);
         let x = x + 10.;
-        ui.icon(x, 511., 24., 44., g, 15., c);
-        ui.text(x + 27., 511., 77., 44., label, 13., c, 500);
+        ui.icon(x, 571., 24., 44., g, 15., c);
+        ui.text(x + 27., 571., 77., 44., label, 13., c, 500);
     }
 }
 pub fn hotkeys(ui: &mut Ui, win: bool, labels: [&'static str; 10]) {

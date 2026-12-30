@@ -1129,6 +1129,89 @@ fn routed_icon_drag(bar: &mut Bar) {
         "Win during a Dock drag opens the launcher without launching an app or changing the order.",
     );
 }
+fn panel_color_gestures(bar: &mut Bar) {
+    use crate::{config::Config, layout::N, panel_color::Palette};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+    assert!(bar.safe && bar.review && bar.guard.is_none() && bar.keys.is_none());
+    assert!(crate::shell::tray().is_none());
+    let saved = bar.cfg.clone();
+    bar.cfg.panel_colors = Palette::default();
+    bar.cfg.glass = false;
+    bar.cfg.sizes.panel = 150;
+    bar.cfg.sizes.icon = 32;
+    bar.cfg.sizes.spacing = 6;
+    bar.cfg.sizes.gap = 3;
+    bar.cfg.sizes.menus = 95;
+    bar.cfg.bottom = 1.;
+    bar.sync_sizes();
+    bar.switch("look");
+    settle(bar);
+    assert!(bar.click_id("s:colors"));
+    settle(bar);
+    assert_eq!(bar.page, "colors");
+    assert!(bar.click_id("color:swatch:7"));
+    settle(bar);
+    let original = bar.cfg.panel_colors;
+    assert_eq!(original.sections[CONTROL].unwrap().rgb, 0x4455cf);
+    let (l, p) = bar.menu.as_ref().unwrap();
+    let hit = l.ui.hits.iter().find(|h| h.id == "color:track:2").unwrap();
+    let (x, y) = center(l, *p, bar.screen.dpi, hit);
+    let outside = x + (p.w * bar.screen.dpi * 0.52).round() as i32;
+    let send = |bar: &mut Bar, kind, x| {
+        let m = MSG {
+            hwnd: bar.hwnd,
+            message: kind,
+            lParam: LPARAM((x | (y << 16)) as isize),
+            ..Default::default()
+        };
+        assert!(message(bar, &m));
+        settle(bar);
+    };
+    send(bar, WM_LBUTTONDOWN, x);
+    assert_eq!(bar.press.as_ref().unwrap().target.index, N);
+    assert_eq!(unsafe { GetCapture() }, bar.hwnd);
+    send(bar, WM_MOUSEMOVE, outside);
+    assert_eq!(
+        bar.cfg.panel_colors.sections[CONTROL].unwrap().transparency,
+        100
+    );
+    unsafe {
+        ReleaseCapture().unwrap();
+    }
+    send(bar, WM_LBUTTONUP, outside);
+    assert_eq!(bar.cfg.panel_colors, original);
+    send(bar, WM_LBUTTONDOWN, x);
+    send(bar, WM_LBUTTONUP, x);
+    let all = bar.cfg.panel_colors;
+    assert!(all.sections.iter().all(|p| p.unwrap().transparency == 50));
+    assert!(bar.click_id("color:scope:3"));
+    settle(bar);
+    assert!(bar.click_id("color:swatch:9"));
+    settle(bar);
+    assert_eq!(
+        bar.cfg.panel_colors.sections[CONTROL].unwrap().rgb,
+        0x42c7a6
+    );
+    assert_eq!(bar.cfg.panel_colors.sections[APPS], all.sections[APPS]);
+    let profile = bar.data.join("color-test");
+    bar.cfg.save(&profile).unwrap();
+    let restored = Config::load(&profile);
+    assert_eq!(restored.panel_colors, bar.cfg.panel_colors);
+    assert_eq!(restored.sizes, bar.cfg.sizes);
+    assert_eq!(restored.accent, bar.cfg.accent);
+    assert!(bar.click_id("color:done"));
+    settle(bar);
+    assert!(bar.page.is_empty() && unsafe { GetCapture().is_invalid() });
+    bar.cfg = saved;
+    bar.sync_sizes();
+    bar.leave();
+    bar.repaint();
+    bar.reposition(0, true);
+    settle(bar);
+    log(
+        "Color editor: native drag, capture loss, independent tray color, save/load at 150% and close passed.",
+    );
+}
 fn exercise(desktop: &str) {
     assert!(desktop.starts_with("OrbitaTestBar"));
     assert!(crate::shell::tray().is_none());
@@ -1177,6 +1260,7 @@ fn exercise(desktop: &str) {
     bar.close(false);
     settle(&mut bar);
     log("Right click opens the native group menu.");
+    panel_color_gestures(&mut bar);
     let mut active = 0;
     let calm = bar.cfg.calm;
     for (i, (target, other)) in [(a, b), (b, a), (a, b), (b, a)].into_iter().enumerate() {
@@ -1209,7 +1293,7 @@ fn exercise(desktop: &str) {
     drop(bar);
     crate::desktop_menu::check_private_popup();
     log(
-        "Private desktop menu: right, left, shadow, middle and repeated left clicks released capture. No Shell actions invoked.",
+        "Private desktop menu: 12 right clicks at a fixed point, then left, shadow and middle click checks released capture. No Shell actions invoked.",
     );
     if let Some(dir) = std::env::var_os("ORBITA_WALL_FIXTURE") {
         let setup = crate::wallpaper::check_private_layers(std::path::Path::new(&dir));

@@ -2614,20 +2614,7 @@ impl Sound {
             ui.rect(-16., -16., 380., 526., 26., cover.tone);
             ui.image(-16., -16., 380., 380., 26., &cover.large);
         }
-        ui.rect(-2., -2., 34., 34., 17., 0x65090812);
-        glyph(
-            ui,
-            "m:close",
-            -2.,
-            -2.,
-            34.,
-            34.,
-            "\u{e76b}",
-            15.,
-            "Закрыть",
-            true,
-            WHITE,
-        );
+        cover_button(ui, "m:close", -2., "\u{e76b}", 15., "Закрыть");
         let elapsed = self
             .seek
             .map_or_else(|| t.elapsed(), |s| s.fraction() * t.duration);
@@ -2637,8 +2624,7 @@ impl Sound {
                 ("m:file", 275., "\u{e8e5}", "Открыть музыку или видео"),
                 ("m:pip", 316., "\u{e8a7}", "Картинка в картинке"),
             ] {
-                ui.rect(x, -2., 34., 34., 17., 0x65090812);
-                glyph(ui, id, x, -2., 34., 34., icon, 15., tip, true, WHITE);
+                cover_button(ui, id, x, icon, 15., tip);
             }
         }
         ui.raw_text(
@@ -2818,20 +2804,7 @@ impl Sound {
                         WHITE,
                     );
                 } else {
-                    ui.rect(316., -2., 34., 34., 17., 0x65090812);
-                    glyph(
-                        ui,
-                        "m:output",
-                        316.,
-                        -2.,
-                        34.,
-                        34.,
-                        "\u{e7f6}",
-                        17.,
-                        "Вывод звука",
-                        true,
-                        WHITE,
-                    );
+                    cover_button(ui, "m:output", 316., "\u{e7f6}", 17., "Вывод звука");
                 }
                 if !browser {
                     let y = if music { 444. } else { 348. };
@@ -3209,20 +3182,7 @@ fn local_header(ui: &mut Ui, t: &Track) {
         0xff29203f,
         600,
     );
-    ui.rect(316., -2., 34., 34., 17., 0x65090812);
-    glyph(
-        ui,
-        "m:output",
-        316.,
-        -2.,
-        34.,
-        34.,
-        "\u{e7f6}",
-        17.,
-        "Вывод звука",
-        true,
-        WHITE,
-    );
+    cover_button(ui, "m:output", 316., "\u{e7f6}", 17., "Вывод звука");
 }
 fn local_controls(ui: &mut Ui, t: &Track, play: &Image) {
     glyph(
@@ -3375,6 +3335,22 @@ fn stamp(value: f64) -> String {
     } else {
         format!("{}:{:02}", sec / 60, sec % 60)
     }
+}
+fn cover_button(ui: &mut Ui, id: &str, x: f32, icon: &str, size: f32, tip: &str) {
+    // Change the single disk's tint without layering another hover shape
+    // over the artwork. Keep the entire hit target at every scale.
+    let side = 34.;
+    let y = -2.;
+    let hover = ui.hit(id, x, y, side, side, tip);
+    let fill = if ui.pressed == id {
+        0x9a24232d
+    } else if hover {
+        0x78403e48
+    } else {
+        0x65090812
+    };
+    ui.rect(x, y, side, side, side / 2., fill);
+    ui.icon(x, y, side, side, icon, size, WHITE);
 }
 #[allow(clippy::too_many_arguments)]
 fn glyph(
@@ -3540,6 +3516,36 @@ mod transport_tests {
             kind,
             x: 158.,
             y: 0.,
+        }
+    }
+
+    #[test]
+    fn cover_buttons_keep_one_circle_for_hover_and_press() {
+        use crate::ui::Draw;
+        for id in ["m:file", "m:pip", "m:close", "m:output"] {
+            let mut colors = Vec::new();
+            for state in 0..3 {
+                let mut ui = Ui::new(348., 494., 0xff7799ff);
+                if state > 0 {
+                    ui.hover = id.into();
+                }
+                if state == 2 {
+                    ui.pressed = id.into();
+                }
+                cover_button(&mut ui, id, 275., "\u{e8e5}", 15., "Открыть файл");
+                assert_eq!(ui.hits.len(), 1);
+                let [Draw::Box(bg, r, color), Draw::Text(icon, ..)] = &ui.ops[..] else {
+                    panic!("expected one disk and one glyph");
+                };
+                assert_eq!(*bg, ui.hits[0].rect);
+                assert_eq!(*icon, *bg);
+                assert_eq!(bg.w, bg.h);
+                assert_eq!(*r, bg.w / 2.);
+                colors.push(*color);
+            }
+            colors.sort_unstable();
+            colors.dedup();
+            assert_eq!(colors.len(), 3);
         }
     }
 

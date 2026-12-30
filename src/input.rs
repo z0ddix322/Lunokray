@@ -41,6 +41,7 @@ fn slider(id: &str) -> bool {
         id,
         "m:seek" | "m:volume" | "s:dial" | "s:light" | "quick:slider"
     ) || id.starts_with("size:track:")
+        || id.starts_with("color:track:")
 }
 fn item(i: usize, l: &Layer, p: Place, expanded: bool, x: f32, y: f32) -> Option<Target> {
     if p.alpha < 0.7 || !p.rect().contains(x, y) {
@@ -163,7 +164,11 @@ impl Bar {
             self.editor.reset();
             self.editor.focus(&t.id, &value);
         }
-        self.editor.select(pos, old && extend);
+        if !old && t.id == "color:hex" {
+            self.editor.base = 0;
+        } else {
+            self.editor.select(pos, old && extend);
+        }
         self.dirty_page();
         self.next_caret = Instant::now() + Duration::from_millis(520);
         true
@@ -221,6 +226,7 @@ impl Bar {
             target: t.clone(),
             start: (x, y),
             is_drag: false,
+            drag_since: None,
             origin: self.shown,
             order: self.cfg.order.clone(),
             button,
@@ -306,8 +312,9 @@ impl Bar {
                 }
                 return;
             }
-            if !t.inside && self.page.is_empty() && delta.abs() > 9. {
+            if !p.is_drag && !t.inside && self.page.is_empty() && delta.abs() > 9. {
                 p.is_drag = true;
+                p.drag_since = self.cfg.spring_enabled().then(Instant::now);
             }
             if p.is_drag {
                 let center = p.origin[t.index].x + p.origin[t.index].w * 0.5 + delta;
@@ -327,6 +334,9 @@ impl Bar {
         if let Some(p) = self.press.take() {
             if p.target.id.starts_with("size:track:") {
                 self.cancel_size_drag();
+            }
+            if p.target.id.starts_with("color:track:") {
+                self.cancel_color_drag();
             }
             if p.target.id == "m:seek" {
                 self.sound.cancel_seek();
@@ -409,6 +419,10 @@ impl Bar {
         if button == 0 && slider(&t.id) {
             if t.id.starts_with("size:track:") && !captured {
                 self.cancel_size_drag();
+                return;
+            }
+            if t.id.starts_with("color:track:") && !captured {
+                self.cancel_color_drag();
                 return;
             }
             self.event(t.index, t.event(x, y, Kind::Up));
@@ -528,7 +542,10 @@ impl Bar {
         self.event(t.index, e);
     }
     fn changed_text(&mut self, value: String) {
-        if let Some(i) = self.expanded() {
+        if let Some(i) = self
+            .expanded()
+            .or_else(|| (self.page == "colors").then_some(N))
+        {
             let e = Event {
                 id: self.editor.focus.clone(),
                 kind: Kind::Change(value),
@@ -595,6 +612,9 @@ impl Bar {
         }
         if self.page.is_empty() {
             return false;
+        }
+        if self.page == "colors" && !ctrl && self.color_key(k, shift) {
+            return true;
         }
         if self.page == "sizes" && !ctrl && self.sizing_key(k, shift) {
             return true;

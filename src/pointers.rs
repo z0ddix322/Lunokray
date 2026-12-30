@@ -1,8 +1,11 @@
 //! Window-local pointers. The cache and animation belong to this UI thread.
 //! The optional system-wide mode has a separate lifetime in the guard process.
 mod art;
+mod design;
 mod native;
+pub(crate) use design::{Design, Palette};
 pub mod scheme;
+pub(crate) mod view;
 
 use crate::{shell, ui::Image};
 use art::{ALL, FRAMES, Kind};
@@ -23,11 +26,11 @@ use windows::core::{PCWSTR, w};
 
 const ANIMATION: usize = 0x4c4e_4352;
 const LEAVE: u32 = 0x02a3;
-const LOCAL: PCWSTR = w!("Lunokray.LocalPointers.1");
+const LOCAL: PCWSTR = w!("Lunokray.LocalPointers.2");
 
 // Already-open player processes should also respond to switching off the option,
 // temporarily returning to Windows, or losing the taskbar. They only read a
-// boolean on the verified owner's window, never set properties on other windows.
+// compact design on the verified owner, never set properties on other windows.
 struct Owner {
     hwnd: HWND,
     pid: u32,
@@ -35,7 +38,7 @@ struct Owner {
 }
 
 impl Owner {
-    fn connect(enabled: bool) -> Option<Self> {
+    fn connect(style: Option<Design>) -> Option<Self> {
         if cfg!(test) {
             return None;
         }
@@ -43,8 +46,8 @@ impl Owner {
             let hwnd = FindWindowW(shell::CLASS, None).ok()?;
             let pid = shell::pid(hwnd);
             if pid == std::process::id() {
-                if enabled {
-                    let _ = SetPropW(hwnd, LOCAL, Some(HANDLE(1usize as _)));
+                if let Some(style) = style {
+                    let _ = SetPropW(hwnd, LOCAL, Some(HANDLE(style.code() as _)));
                 } else {
                     let _ = RemovePropW(hwnd, LOCAL);
                 }
@@ -61,8 +64,10 @@ impl Owner {
         }
     }
 
-    fn enabled(&self) -> bool {
-        shell::pid(self.hwnd) == self.pid && unsafe { GetPropW(self.hwnd, LOCAL).0 as usize == 1 }
+    fn design(&self) -> Option<Design> {
+        (shell::pid(self.hwnd) == self.pid)
+            .then(|| unsafe { GetPropW(self.hwnd, LOCAL).0 as usize })
+            .and_then(Design::decode)
     }
 }
 
@@ -142,6 +147,7 @@ struct Active {
 struct Theme {
     owner: Option<Owner>,
     enabled: bool,
+    design: Design,
     visible: bool,
     animation: bool,
     timing: Option<HWND>,
@@ -160,10 +166,17 @@ impl Theme {
             return;
         }
         owner.next_check = now + Duration::from_millis(180);
-        let enabled = owner.enabled();
-        if enabled != self.enabled {
-            self.reset(enabled);
+        let design = owner.design();
+        self.set_style(design);
+    }
+
+    fn set_style(&mut self, design: Option<Design>) -> bool {
+        if self.enabled.then_some(self.design) == design {
+            return false;
         }
+        self.design = design.unwrap_or_default();
+        self.reset(design.is_some());
+        true
     }
 
     fn stop_timer(&mut self) {
@@ -196,7 +209,7 @@ impl Theme {
         self.cache.clear();
         self.enabled = enabled;
         self.visible = enabled && native::permitted();
-        self.animation = self.visible && native::motion();
+        self.animation = self.visible && self.design.animated && native::motion();
     }
 
     fn activate(&mut self, hwnd: HWND, kind: Kind, side: u32, frame: u8) -> bool {
@@ -204,7 +217,7 @@ impl Theme {
         let cursor = if let Some(cursor) = self.cache.get(&key) {
             cursor.0
         } else {
-            let Some(cursor) = native::cursor(kind, side, frame) else {
+            let Some(cursor) = native::styled(kind, side, frame, self.design) else {
                 self.release();
                 return false;
             };
@@ -241,7 +254,7 @@ impl Theme {
             self.release();
             return false;
         }
-        let side = side as u32;
+        let side = self.design.pixels(side as u32);
         let frame = self
             .active
             .filter(|a| a.hwnd == hwnd && a.kind == kind && a.side == side)
@@ -291,16 +304,18 @@ thread_local! {
     static THEME: RefCell<Theme> = RefCell::default();
 }
 
-pub fn configure(enabled: bool) {
+pub(crate) fn configure(design: Option<Design>) -> bool {
     THEME.with(|state| {
-        if let Ok(mut theme) = state.try_borrow_mut() {
-            theme.owner = Owner::connect(enabled);
-            let enabled = enabled && theme.owner.as_ref().is_none_or(Owner::enabled);
-            if theme.enabled != enabled {
-                theme.reset(enabled);
-            }
-        }
-    });
+        let Ok(mut theme) = state.try_borrow_mut() else {
+            return false;
+        };
+        theme.owner = Owner::connect(design);
+        let style = match &theme.owner {
+            Some(owner) => owner.design(),
+            None => design,
+        };
+        theme.set_style(style)
+    })
 }
 
 // The desktop menu is a different STA within the same process. It should
@@ -398,6 +413,9 @@ pub fn client_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, default_id: &s
 /// Nine cells on the first row and eight on the second, centered on transparency.
 /// Same rasterizer, order and frame as the pointer previews in the settings.
 pub fn gallery(cell: u32) -> Image {
+    styled_gallery(cell, Design::default())
+}
+fn styled_gallery(cell: u32, design: Design) -> Image {
     let cell = cell.clamp(16, 256);
     let w = cell * 9;
     let h = cell * 2;
@@ -405,7 +423,7 @@ pub fn gallery(cell: u32) -> Image {
     let pad = (cell - side) / 2;
     let mut image = vec![0; (w * h * 4) as usize];
     for (index, kind) in ALL.into_iter().enumerate() {
-        let tile = art::render(kind, side, 0);
+        let tile = art::render_styled(kind, side, 0, design);
         let row = index as u32 / 9;
         let x = index as u32 % 9 * cell + row * (cell / 2) + pad;
         let y = row * cell + pad;

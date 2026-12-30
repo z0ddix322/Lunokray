@@ -47,7 +47,11 @@ impl Bar {
             ui.rect(r.x + 1., r.y + 2., r.w - 2., r.h - 4., 9., 0x35ffffff);
             ui.rect(r.x + 5., r.y + r.h - 4., r.w - 10., 2.5, 1.25, ui.accent);
         }
-        theme.decorate(&mut ui, 0., self.cfg.glass, None);
+        if let Some(paint) = self.cfg.panel_colors.sections[slot] {
+            paint.foreground(&mut ui, slot);
+        } else {
+            theme.decorate(&mut ui, 0., self.cfg.glass, None);
+        }
         ui
     }
     pub(crate) fn scene(&mut self, slot: usize, w: f32, h: f32, page: &str, now: Instant) -> Ui {
@@ -67,6 +71,29 @@ impl Bar {
         if page.is_empty() {
             return self.strip_scene(slot, ui, Some(now));
         }
+        let mut ui = self.page_content(ui, page, now, theme.design);
+        if page == "appmenu" {
+            let style = self.context_style();
+            if style.paint.is_some() {
+                style.dock_content(&mut ui);
+                return ui;
+            }
+            if theme == style.theme {
+                style.dock_content(&mut ui);
+            }
+        } else if let Some(paint) = self.cfg.panel_colors.sections[slot] {
+            theme.tinted(&mut ui, paint);
+            return ui;
+        }
+        theme.decorate(
+            &mut ui,
+            if page == "appmenu" { 10. } else { MARGIN },
+            self.cfg.glass,
+            self.theme_wallpaper(),
+        );
+        ui
+    }
+    pub(crate) fn page_content(&mut self, mut ui: Ui, page: &str, now: Instant, design: u8) -> Ui {
         match page {
             "launcher" | "search" | "windows" | "appmenu" => self.apps.draw(&mut ui, page),
             "clock" | "notes" | "calc" | "calendar" => self.planner.draw(&mut ui, page),
@@ -75,9 +102,11 @@ impl Bar {
                 self.pip.music(&mut ui);
             }
             "personal" => crate::personal::draw(self, &mut ui),
+            "pointers" => crate::pointers::view::draw(self, &mut ui),
             "sizes" => self.draw_sizes(&mut ui),
+            "colors" => self.draw_colors(&mut ui),
             "spaces" => crate::workspaces::draw(self, &mut ui),
-            "controls" => crate::control_styles::draw(self, &mut ui, theme.design),
+            "controls" => crate::control_styles::draw(self, &mut ui, design),
             "gallery" => self.draw_gallery(&mut ui, now),
             "links" | "quick_power" => self.draw_quick(&mut ui, page),
             "themes" => self.themes.draw(&mut ui, &self.cfg, self.theme_wallpaper()),
@@ -103,12 +132,6 @@ impl Bar {
             ),
             _ => {}
         }
-        theme.decorate(
-            &mut ui,
-            if page == "appmenu" { 10. } else { MARGIN },
-            self.cfg.glass,
-            self.theme_wallpaper(),
-        );
         ui
     }
     pub fn render_layers(&mut self, now: Instant) -> Result<()> {
@@ -133,9 +156,11 @@ impl Bar {
                     .texture_for(ui, pad, &mut self.editor, place)?,
             );
         }
-        if self.page == "sizes" && (self.changed & 16 != 0 || self.menu.is_none()) {
-            let (w, h) = body("sizes");
-            let ui = self.scene(CONTROL, w, h, "sizes", now);
+        if matches!(self.page, "sizes" | "colors")
+            && (self.changed & 16 != 0 || self.menu.is_none())
+        {
+            let (w, h) = body(self.page);
+            let ui = self.scene(CONTROL, w, h, self.page, now);
             let place = crate::sizing::place(self.screen.logical(), self.screen.dpi);
             let layer = self
                 .renderer
@@ -163,7 +188,7 @@ impl Bar {
                 bottom: sh - inset,
                 w,
                 h,
-                r: 18. * scale,
+                r: self.context_style().radius * scale,
                 alpha: 1.,
             }
             .aligned(self.screen.dpi);
@@ -184,7 +209,8 @@ impl Bar {
                 .as_ref()
                 .is_some_and(|l| l.ui.hits.iter().any(|h| h.id == self.hover))
             && self.expanded() != Some(i);
-        self.renderer.bar_backdrop(p, over, self.cfg.islands);
+        self.renderer
+            .bar_backdrop(p, over, self.cfg.islands, self.cfg.panel_colors.sections[i]);
         if let Some(old) = &self.old[i]
             && progress < 1.
         {
@@ -209,7 +235,17 @@ impl Bar {
                 self.renderer.reveal(
                     &layer.bmp,
                     p,
-                    self.motion.to[i],
+                    if self.motion.spring
+                        && p.h > self.motion.to[i].h
+                        && self.motion.to[i].h > self.motion.from[i].h
+                    {
+                        Place {
+                            h: p.h,
+                            ..self.motion.to[i]
+                        }
+                    } else {
+                        self.motion.to[i]
+                    },
                     entering,
                     self.motion.content_scale(entering),
                 )?;
@@ -263,14 +299,31 @@ impl Bar {
         let p = self.motion.progress(now);
         let mut row = self.motion.at(now);
         let mut drag = None;
+        let mut lifting = false;
         if let Some(pressed) = &self.press
             && pressed.is_drag
         {
             let i = pressed.target.index;
             let width = self.screen.logical().0;
-            row[i].x = (pressed.origin[i].x + (self.pointer.0 - pressed.start.0))
+            let amount = if let Some(since) = pressed.drag_since {
+                let t = (now.saturating_duration_since(since).as_secs_f32() / 0.128).min(1.);
+                lifting = t < 1.;
+                let amount = 1. - (1. - t).powi(3);
+                let scale = (1. + amount * 0.045)
+                    .min(68. / pressed.origin[i].h.max(1.))
+                    .min(width / pressed.origin[i].w.max(1.));
+                row[i].h = pressed.origin[i].h * scale;
+                row[i].w = pressed.origin[i].w * scale;
+                row[i].r = pressed.origin[i].r * scale;
+                amount
+            } else {
+                1.
+            };
+            row[i].x = (pressed.origin[i].x
+                + (self.pointer.0 - pressed.start.0)
+                + (pressed.origin[i].w - row[i].w) * 0.5)
                 .clamp(0., (width - row[i].w).max(0.));
-            row[i].bottom -= 5.;
+            row[i].bottom -= 5. * amount;
             drag = Some(i);
         }
         // Once the shape is stationary, animated media and hover effects can update
@@ -345,12 +398,16 @@ impl Bar {
             if let Some(peek) = &self.peek
                 && let Some(l) = &peek.layer
             {
-                self.renderer.backdrop(peek.place, 0xff121217);
+                self.renderer.popup_backdrop(
+                    peek.place,
+                    0xff121217,
+                    self.cfg.panel_colors.sections[APPS],
+                );
                 self.renderer.composite(&l.bmp, peek.place, 1.)?;
             }
             if let Some((layer, place)) = &self.menu {
                 let mut pos = *place;
-                pos.alpha = if self.page == "sizes"
+                pos.alpha = if matches!(self.page, "sizes" | "colors")
                     && (self.press.is_some()
                         || now.saturating_duration_since(self.opened) >= Duration::from_millis(148))
                 {
@@ -358,7 +415,15 @@ impl Bar {
                 } else {
                     (p * 2.6).min(1.)
                 };
-                self.renderer.backdrop(pos, 0xff121217);
+                if self.page == "appmenu" {
+                    self.renderer.context_backdrop(pos, self.context_style());
+                } else {
+                    self.renderer.popup_backdrop(
+                        pos,
+                        0xff121217,
+                        self.cfg.panel_colors.sections[CONTROL],
+                    );
+                }
                 self.renderer.composite(&layer.bmp, pos, 1.)?;
             }
         }
@@ -368,7 +433,11 @@ impl Bar {
             if let Some(banner) = &n.banner {
                 n.place = banner.sample(now, n.until)
             }
-            self.renderer.backdrop(n.place, 0xff24242b);
+            self.renderer.popup_backdrop(
+                n.place,
+                0xff24242b,
+                self.cfg.panel_colors.sections[CONTROL],
+            );
             self.renderer.composite(&n.layer.bmp, n.place, 1.)?;
         }
         self.renderer.finish()?;
@@ -407,6 +476,7 @@ impl Bar {
             self.old.fill(None);
         }
         self.redraw = p < 1.
+            || lifting
             || self
                 .toast
                 .as_ref()
@@ -416,6 +486,9 @@ impl Bar {
         Ok(())
     }
     pub fn active_layer(&self) -> Option<&Layer> {
+        if self.page == "colors" {
+            return self.menu.as_ref().map(|(layer, _)| layer);
+        }
         self.expanded().and_then(|i| self.layers[i].as_ref())
     }
     pub fn value(&self, which: &str) -> String {

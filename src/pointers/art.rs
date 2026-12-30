@@ -88,13 +88,32 @@ impl P {
     }
 }
 
-const INK: [u8; 3] = [32, 27, 44];
-const LIGHT: [u8; 3] = [255, 255, 255];
+type Rgb = [u8; 3];
+const INK: Rgb = [32, 27, 44];
+const LIGHT: Rgb = [255, 255, 255];
+
+// Pick the colors once per cursor. The signed distances, antialiasing and
+// hit point are shared by all palettes and by the settings gallery.
+#[derive(Clone, Copy)]
+struct Colors {
+    edge: Rgb,
+    face: Rgb,
+    moon_top: Rgb,
+    moon_bottom: Rgb,
+}
+
+const CLASSIC: Colors = Colors {
+    edge: INK,
+    face: LIGHT,
+    moon_top: [185, 153, 253],
+    moon_bottom: [105, 69, 253],
+};
 
 // The accumulator always holds premultiplied BGRA, also for the semi-transparent
 // border pixels. Win32 uses the same byte layout for a top-down alpha DIB.
 struct Pixel {
     color: [f32; 4],
+    colors: Colors,
     scale: f32,
 }
 
@@ -106,12 +125,18 @@ impl Pixel {
         }
     }
 
-    fn shape(&mut self, distance: f32) {
-        self.paint(distance - 1.15, INK);
-        self.paint(distance, LIGHT);
+    fn linework(&mut self, distance: f32) {
+        self.paint(distance, self.colors.edge);
     }
 
-    fn accented(&mut self, distance: f32, rgb: [u8; 3]) {
+    fn shape(&mut self, distance: f32) {
+        self.linework(distance - 1.15);
+        self.paint(distance, self.colors.face);
+    }
+
+    // A black-and-white rim keeps the red prohibition sign and the crescent
+    // distinct even if their color happens to match the arrow.
+    fn accented(&mut self, distance: f32, rgb: Rgb) {
         self.paint(distance - 1.6, INK);
         self.paint(distance - 1., LIGHT);
         self.paint(distance, rgb);
@@ -127,8 +152,12 @@ impl Pixel {
         } else {
             (p.len() - radius).abs()
         };
-        let purple = [(185. - 80. * t) as u8, (153. - 84. * t) as u8, 253];
-        self.accented(arc - radius * (0.39 - 0.14 * t), purple);
+        let moon = [0, 1, 2].map(|i| {
+            let from = self.colors.moon_top[i] as f32;
+            let to = self.colors.moon_bottom[i] as f32;
+            (from - (from - to) * t) as u8
+        });
+        self.accented(arc - radius * (0.39 - 0.14 * t), moon);
     }
 }
 
@@ -158,7 +187,7 @@ fn hand(pixel: &mut Pixel, p: P) {
         .line(P(14.35, 10.1), P(14.35, 15.9))
         .min(p.line(P(18.9, 11.6), P(18.9, 16.9)))
         .min(p.line(P(23.05, 13.4), P(23.05, 17.8)));
-    pixel.paint(seam - 0.45, INK);
+    pixel.linework(seam - 0.45);
 }
 
 fn double_arrow(x: f32, y: f32) -> f32 {
@@ -179,7 +208,7 @@ fn draw(pixel: &mut Pixel, role: Kind, p: P, rotation: P) {
             let serif = end.line(P(0., 9.7), P(4.6, 11.4));
             let glyph = stem.min(serif);
             pixel.shape(glyph - 1.9);
-            pixel.paint(glyph - 0.76, INK);
+            pixel.linework(glyph - 0.76);
         }
         Wait => pixel.crescent(centered, 8.6, rotation),
         Working | Help | Pin | Person => {
@@ -203,7 +232,7 @@ fn draw(pixel: &mut Pixel, role: Kind, p: P, rotation: P) {
                     let tip = mark.polygon(&[P(-4.3, 0.), P(0., 6.7), P(4.3, 0.)]);
                     let circle = mark.offset(0., -2.);
                     pixel.shape((tip - 1.).min(circle.len() - 5.65));
-                    pixel.paint(circle.len() - 2.12, INK);
+                    pixel.linework(circle.len() - 2.12);
                 }
                 Person => {
                     let bust = mark.offset(0., 6.7);
@@ -228,15 +257,15 @@ fn draw(pixel: &mut Pixel, role: Kind, p: P, rotation: P) {
             let tick = P(x.abs().max(y.abs()), x.abs().min(y.abs())).line(P(6.5, 0.), P(12.6, 0.));
             let ring = circle.min(tick);
             pixel.shape((ring - 1.55).min(centered.len() - 1.65));
-            pixel.paint(ring - 0.55, INK);
+            pixel.linework(ring - 0.55);
         }
         Pen => {
             let q = P((x - y) * FRAC_1_SQRT_2, (x + y) * FRAC_1_SQRT_2);
             let body = q.line(P(-8., 0.), P(12., 0.)) - 3.3;
             let nib = q.polygon(&[P(-15.9, 0.), P(-8.1, -2.7), P(-8.1, 2.7)]) - 0.62;
             pixel.shape(body.min(nib));
-            pixel.paint(q.line(P(-8.4, -3.), P(-8.4, 3.)) - 0.62, INK);
-            pixel.paint(q.line(P(8.7, -3.), P(8.7, 3.)) - 0.58, INK);
+            pixel.linework(q.line(P(-8.4, -3.), P(-8.4, 3.)) - 0.62);
+            pixel.linework(q.line(P(8.7, -3.), P(8.7, 3.)) - 0.58);
         }
         No => {
             pixel.accented(centered.len() - 10.8, [248, 56, 83]);
@@ -253,6 +282,41 @@ fn draw(pixel: &mut Pixel, role: Kind, p: P, rotation: P) {
 }
 
 pub(super) fn render(role: Kind, side: u32, frame: u8) -> Image {
+    rasterize(role, side, frame, CLASSIC)
+}
+
+pub(super) fn render_styled(role: Kind, side: u32, frame: u8, design: super::Design) -> Image {
+    use super::Palette;
+
+    let colors = match design.palette {
+        Palette::Classic => return render(role, side, frame),
+        Palette::Dark => Colors {
+            edge: LIGHT,
+            face: INK,
+            moon_top: [213, 192, 255],
+            moon_bottom: [143, 102, 255],
+        },
+        Palette::Accent => {
+            let [_, r, g, b] = design.accent.to_be_bytes();
+            let face = [r, g, b];
+            Colors {
+                edge: INK,
+                face,
+                moon_top: face.map(|c| c + (255 - c) / 4),
+                moon_bottom: face.map(|c| c - c / 3),
+            }
+        }
+        Palette::Aqua => Colors {
+            edge: [10, 36, 49],
+            face: [111, 248, 229],
+            moon_top: [118, 250, 228],
+            moon_bottom: [8, 151, 221],
+        },
+    };
+    rasterize(role, side, frame, colors)
+}
+
+fn rasterize(role: Kind, side: u32, frame: u8, colors: Colors) -> Image {
     let angle = (frame % FRAMES) as f32 * TAU / FRAMES as f32;
     let rotation = P(angle.sin(), angle.cos());
     let scale = side as f32 / 32.;
@@ -262,6 +326,7 @@ pub(super) fn render(role: Kind, side: u32, frame: u8) -> Image {
             let p = P((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
             let mut px = Pixel {
                 color: [0.; 4],
+                colors,
                 scale,
             };
             draw(&mut px, role, p, rotation);
@@ -269,4 +334,80 @@ pub(super) fn render(role: Kind, side: u32, frame: u8) -> Image {
         }
     }
     Image::new(side, side, image)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::super::{Design, Palette};
+    use super::*;
+
+    fn style(palette: Palette) -> Design {
+        Design {
+            palette,
+            accent: 0xff77c8ff,
+            ..Design::default()
+        }
+    }
+
+    #[test]
+    fn palettes_keep_all_silhouettes_and_the_classic_prohibition_sign() {
+        for side in [24, 48] {
+            for role in ALL {
+                let reference = render(role, side, 3);
+                for palette in [
+                    Palette::Classic,
+                    Palette::Dark,
+                    Palette::Accent,
+                    Palette::Aqua,
+                ] {
+                    let image = render_styled(role, side, 3, style(palette));
+                    assert_eq!((image.w, image.h), (side, side));
+                    if role == No || palette == Palette::Classic {
+                        assert!(image == reference, "{role:?} {side}");
+                    } else {
+                        assert!(image != reference, "{role:?} {side}");
+                    }
+                    for (a, b) in image
+                        .bgra
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(reference.bgra.as_chunks::<4>().0)
+                    {
+                        assert_eq!(a[3], b[3]);
+                        assert!(a[..3].iter().all(|&c| c <= a[3]));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arrow_interior_uses_the_selected_color_in_premultiplied_bgra() {
+        let at = (15 * 32 + 10) * 4;
+        for (palette, bgra) in [
+            (Palette::Classic, [255_u8, 255, 255, 255]),
+            (Palette::Dark, [44, 27, 32, 255]),
+            (Palette::Accent, [255, 200, 119, 255]),
+            (Palette::Aqua, [229, 248, 111, 255]),
+        ] {
+            let arrow = render_styled(Arrow, 32, 0, style(palette));
+            assert_eq!(arrow.bgra[at..at + 4], bgra);
+        }
+    }
+
+    #[test]
+    fn accent_follows_the_panel_and_keeps_the_crescent_cycle() {
+        let blue = style(Palette::Accent);
+        let rose = Design {
+            accent: 0xffff99bf,
+            ..blue
+        };
+        for role in [Arrow, Wait, Working] {
+            let first = render_styled(role, 48, 0, blue);
+            assert!(first != render_styled(role, 48, 0, rose));
+            assert!(first == render_styled(role, 48, FRAMES, blue));
+            assert_eq!(first != render_styled(role, 48, 4, blue), role.animated());
+        }
+    }
 }

@@ -61,11 +61,16 @@ fn mask_bits(side: usize, pixels: &[u8]) -> Vec<u8> {
     mask
 }
 
+#[cfg(test)]
 pub(super) fn cursor(kind: Kind, side: u32, frame: u8) -> Option<Owned> {
+    styled(kind, side, frame, super::Design::default())
+}
+
+pub(super) fn styled(kind: Kind, side: u32, frame: u8, design: super::Design) -> Option<Owned> {
     if !(16..=256).contains(&side) {
         return None;
     }
-    let image = art::render(kind, side, frame);
+    let image = art::render_styled(kind, side, frame, design);
     let (x, y) = kind.hotspot(side);
     let bits = mask_bits(side as usize, &image.bgra);
     let n = side as i32;

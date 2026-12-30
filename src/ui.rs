@@ -82,9 +82,16 @@ impl Rect {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+pub struct FieldInk {
+    pub text: u32,
+    pub placeholder: u32,
+    pub caret: u32,
+}
 #[derive(Clone, PartialEq)]
 pub enum Draw {
     Box(Rect, f32, u32),
+    Highlight(Rect, f32, u32),
     Text(Rect, String, f32, u32, u16, bool, bool),
     Arc(f32, f32, f32, f32, f32, f32, u32),
     Line(f32, f32, f32, f32, f32, u32),
@@ -92,7 +99,7 @@ pub enum Draw {
     Underlay(Rect, Image, f32),
     AppIcon(Rect, Image, Option<(f32, f32)>),
     Gradient(Rect, f32, u32, u32),
-    Field(Rect, String, String, String, bool),
+    Field(Rect, String, String, String, bool, Option<FieldInk>),
 }
 #[derive(Clone)]
 pub struct Hit {
@@ -125,6 +132,7 @@ impl Ui {
         for op in &mut child.ops {
             match op {
                 Draw::Box(r, ..)
+                | Draw::Highlight(r, ..)
                 | Draw::Text(r, ..)
                 | Draw::Art(r, ..)
                 | Draw::Underlay(r, ..)
@@ -300,20 +308,47 @@ impl Ui {
     ) -> bool {
         let over = self.raw_hit(id, x, y, w, h, tip);
         if self.pressed == id || over {
-            self.rect(
-                x,
-                y,
-                w,
-                h,
+            self.ops.push(Draw::Highlight(
+                Rect::new(x, y, w, h),
                 r,
-                if self.pressed == id {
-                    0x2dffffff
-                } else {
-                    0x18ffffff
-                },
-            );
+                self.highlight_color(id),
+            ));
         }
         over
+    }
+    fn highlight_color(&self, id: &str) -> u32 {
+        if self.pressed == id {
+            0x2dffffff
+        } else {
+            0x18ffffff
+        }
+    }
+    // Keep an easy-to-hit cell and center a circular halo on the control.
+    pub fn round_button(&mut self, id: &str, cell: Rect, diameter: f32, tip: &str) {
+        let over = self.hit(id, cell.x, cell.y, cell.w, cell.h, tip);
+        if over || self.pressed == id {
+            let d = diameter.min(cell.w.min(cell.h));
+            self.rect(
+                cell.x + (cell.w - d) * 0.5,
+                cell.y + (cell.h - d) * 0.5,
+                d,
+                d,
+                d * 0.5,
+                self.highlight_color(id),
+            );
+        }
+    }
+    // Resolve only the hovered/pressed rectangles, after the theme has
+    // assigned its corner radius. Ignore unrelated or nested surfaces.
+    pub fn highlight_radius(&self, index: usize, rect: Rect, default: f32) -> f32 {
+        self.ops[..index]
+            .iter()
+            .rev()
+            .find_map(|op| match op {
+                Draw::Box(r, rad, _) | Draw::Gradient(r, rad, _, _) if *r == rect => Some(*rad),
+                _ => None,
+            })
+            .unwrap_or(default)
     }
     pub fn field(
         &mut self,
@@ -333,6 +368,7 @@ impl Ui {
             value.into(),
             crate::i18n::tr(placeholder).into(),
             multiline,
+            None,
         ));
     }
 }

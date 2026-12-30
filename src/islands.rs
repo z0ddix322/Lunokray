@@ -1,5 +1,4 @@
-//! A short status strip. Keep the four hit regions stable as charge and
-//! connectivity change, including while a display is being reconnected.
+//! Compact controls stay put when the power source or audio device changes.
 use crate::{
     devices::State,
     i18n::{pick, tr},
@@ -7,7 +6,9 @@ use crate::{
     system::Status,
     ui::*,
 };
-pub(crate) const WIDTH: f32 = 170.;
+pub(crate) fn width(d: &State) -> f32 {
+    if d.portable { 139. } else { 76. }
+}
 const LIGHT: u32 = 0xfffaf9ff;
 
 fn source(d: &State) -> (Option<u8>, &'static str) {
@@ -23,12 +24,6 @@ fn source(d: &State) -> (Option<u8>, &'static str) {
             },
         );
     }
-    if d.battery == Some(false)
-        && d.headset.is_some()
-        && let Some(n) = d.headset_charge.filter(|n| *n <= 100)
-    {
-        return (Some(n), "Заряд наушников");
-    }
     (
         None,
         if d.ac == Some(true) || d.battery == Some(false) {
@@ -42,7 +37,8 @@ fn energy(ui: &mut Ui, d: &State) {
     let (level, desc) = source(d);
     let status = tr(desc);
     let tip = level.map_or_else(|| status.to_owned(), |p| format!("{status}  ·  {p}%"));
-    ui.raw_button("s:power", 101., 5., 62., 34., 15., &tip);
+    let x = 70.;
+    ui.raw_button("s:power", x, 5., 62., 34., 15., &tip);
     let v = level.unwrap_or_default();
     let ink = if level.is_some() && v <= 15 && d.charging != Some(true) {
         0xffff797e
@@ -56,15 +52,15 @@ fn energy(ui: &mut Ui, d: &State) {
     };
     // Two rounded rectangles give an outline with a consistent width at
     // fractional DPI, independent of the installed symbol font.
-    ui.rect(107., 15., 24., 14., 4.7, 0x68ffffff);
-    ui.rect(132., 19.5, 2., 5., 1., 0xaaffffff);
+    ui.rect(x + 6., 15., 24., 14., 4.7, 0x68ffffff);
+    ui.rect(x + 31., 19.5, 2., 5., 1., 0xaaffffff);
     if level.is_some() {
         if v > 0 {
-            ui.rect(108., 16., (22. * v as f32 / 100.).max(2.), 12., 3.7, ink)
+            ui.rect(x + 7., 16., (22. * v as f32 / 100.).max(2.), 12., 3.7, ink)
         }
         if d.charging == Some(true) {
             ui.icon(
-                109.,
+                x + 8.,
                 14.,
                 19.,
                 16.,
@@ -74,13 +70,13 @@ fn energy(ui: &mut Ui, d: &State) {
             );
         }
     } else {
-        ui.rect(108.5, 16.5, 21., 11., 3.4, 0xff14131b);
+        ui.rect(x + 7.5, 16.5, 21., 11., 3.4, 0xff14131b);
         if d.ac == Some(true) || d.battery == Some(false) {
-            ui.icon(109., 14., 19., 16., "\u{e945}", 11., LIGHT);
+            ui.icon(x + 8., 14., 19., 16., "\u{e945}", 11., LIGHT);
         }
     }
     ui.raw_center(
-        134.,
+        x + 33.,
         0.,
         29.,
         44.,
@@ -118,8 +114,15 @@ pub(crate) fn strip(
     if unread > 0 {
         ui.rect(30., 9., 5., 5., 2.5, ui.accent);
     }
-    let hint = crate::views::volume_label(s);
-    ui.button("s:speaker", 38., 5., 32., 34., 15., &hint);
+    let mut hint = crate::views::volume_label(s);
+    if let Some(name) = &d.headset {
+        hint.push_str("  ·  ");
+        hint.push_str(name);
+        if let Some(level) = d.headset_charge.filter(|n| *n <= 100) {
+            hint.push_str(&format!("  {level}%"));
+        }
+    }
+    ui.raw_button("s:speaker", 38., 5., 32., 34., 15., &hint);
     ui.icon(
         38.,
         0.,
@@ -133,17 +136,9 @@ pub(crate) fn strip(
         17.5,
         LIGHT,
     );
-    let mut device = tr("Устройства воспроизведения").to_owned();
-    if let Some(name) = &d.headset {
-        device.push_str("  ·  ");
-        device.push_str(name);
-        if let Some(level) = d.headset_charge.filter(|n| *n <= 100) {
-            device.push_str(&format!("  {level}%"));
-        }
+    if d.portable {
+        energy(ui, d);
     }
-    ui.raw_button("s:audio", 70., 5., 31., 34., 15., &device);
-    ui.icon(70., 0., 31., 44., "\u{e7f6}", 17.3, LIGHT);
-    energy(ui, d);
 }
 pub(crate) fn shortcuts(ui: &mut Ui, lang: &str, unread: usize, quiet: bool) {
     ui.rect(0., 433., 334., 42., 18., CARD);
@@ -189,7 +184,7 @@ pub(crate) fn shortcuts(ui: &mut Ui, lang: &str, unread: usize, quiet: bool) {
 mod tests {
     use super::*;
     #[test]
-    fn charge_is_real_or_absent_and_laptop_has_priority() {
+    fn system_charge_never_uses_a_headset_battery() {
         let mut d = State::default();
         assert_eq!(source(&d).0, None);
         d.battery = Some(false);
@@ -197,7 +192,7 @@ mod tests {
         assert_eq!(source(&d), (None, "От электросети"));
         d.headset = Some("Studio".into());
         d.headset_charge = Some(27);
-        assert_eq!(source(&d), (Some(27), "Заряд наушников"));
+        assert_eq!(source(&d), (None, "От электросети"));
         d.battery = Some(true);
         d.charge = Some(100);
         assert_eq!(source(&d).0, Some(100));
@@ -208,21 +203,46 @@ mod tests {
     }
     #[test]
     fn no_reflow_or_hit_overlap_when_devices_change() {
-        let mut d = State::default();
-        for n in [None, Some(0), Some(9), Some(84), Some(100)] {
-            d.charge = n;
-            let mut ui = Ui::new(WIDTH, 44., 0xff7799ff);
-            strip(&mut ui, &Sound::offline(), &Status::default(), &d, true, 3);
-            assert_eq!(
-                ui.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
-                ["s:controls", "s:speaker", "s:audio", "s:power"]
-            );
-            assert!(
-                ui.hits
-                    .windows(2)
-                    .all(|p| p[0].rect.x + p[0].rect.w <= p[1].rect.x)
-            );
-            assert!(ui.hits.iter().all(|h| h.rect.x + h.rect.w <= WIDTH));
+        for portable in [false, true] {
+            let mut d = State {
+                portable,
+                ac: Some(true),
+                headset: Some("Studio".into()),
+                headset_charge: Some(65),
+                ..Default::default()
+            };
+            for n in [None, Some(0), Some(9), Some(84), Some(100)] {
+                d.charge = n;
+                let mut ui = Ui::new(width(&d), 44., 0xff7799ff);
+                strip(&mut ui, &Sound::offline(), &Status::default(), &d, true, 3);
+                let mut expected = vec!["s:controls", "s:speaker"];
+                if portable {
+                    expected.push("s:power");
+                }
+                assert_eq!(
+                    ui.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+                    expected
+                );
+                assert!(ui.hits[1].tip.contains("Studio  65%"));
+                assert!(
+                    ui.hits
+                        .windows(2)
+                        .all(|p| p[0].rect.x + p[0].rect.w <= p[1].rect.x)
+                );
+                let last = ui.hits.last().unwrap().rect;
+                assert!((width(&d) - last.x - last.w - 6.).abs() <= 1.);
+                assert_eq!(
+                    ui.ops
+                        .iter()
+                        .filter(|op| matches!(op, Draw::Text(..)))
+                        .count(),
+                    if portable {
+                        if n.is_none() { 4 } else { 3 }
+                    } else {
+                        2
+                    }
+                );
+            }
         }
     }
 }

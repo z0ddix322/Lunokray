@@ -26,6 +26,7 @@ pub(super) enum Action {
     Arrange,
     Snap,
     SortBy(Sort),
+    Paste,
     Folder,
     Document,
     Cut,
@@ -36,9 +37,13 @@ pub(super) enum Action {
     Open,
     OpenWith,
     Properties,
+    FolderProperties,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Background {
+    pub explorer: bool,
+    pub can_create: bool,
+    pub can_paste: bool,
     pub size: i32,
     pub arrange: bool,
     pub snap: bool,
@@ -106,30 +111,61 @@ impl Target {
             .line()
             .key("Shift+F10");
         match (self, sub) {
-            (Self::Background(_), None) => vec![
-                // The taskbar uses "Вид" for Look; Explorer calls this menu View.
-                r(
-                    Fly(Flyout::View),
-                    crate::i18n::pick("Вид", "View", "查看"),
-                    "\u{e8a9}",
-                ),
-                r(Fly(Flyout::Sort), "Сортировка", "\u{e8cb}"),
-                r(Refresh, "Обновить", "\u{e72c}").key("F5"),
-                r(Fly(Flyout::Create), "Создать", "\u{e710}").line(),
-                r(Display, "Параметры экрана", "\u{e7f4}").line(),
-                r(Personalize, "Персонализация", "\u{e790}"),
-                r(Settings, "Настроить Лунокрай", "\u{e713}"),
-                native,
-            ],
-            (Self::Background(b), Some(Flyout::View)) => vec![
-                r(Size(96), "Крупные значки", "\u{eca5}").check(b.size >= 72),
-                r(Size(48), "Обычные значки", "\u{e8a9}").check((40..72).contains(&b.size)),
-                r(Size(32), "Мелкие значки", "\u{f0e2}").check((1..40).contains(&b.size)),
-                r(Arrange, "Автоматически", "\u{e8fd}")
-                    .line()
-                    .check(b.arrange),
-                r(Snap, "Выровнять по сетке", "\u{f0e2}").check(b.snap),
-            ],
+            (Self::Background(b), None) => {
+                let mut rows = vec![
+                    // The taskbar uses "Вид" for Look; Explorer calls this menu View.
+                    r(
+                        Fly(Flyout::View),
+                        crate::i18n::pick("Вид", "View", "查看"),
+                        "\u{e8a9}",
+                    ),
+                    r(Fly(Flyout::Sort), "Сортировка", "\u{e8cb}"),
+                    r(Refresh, "Обновить", "\u{e72c}").key("F5"),
+                ];
+                let create = r(Fly(Flyout::Create), "Создать", "\u{e710}").enable(b.can_create);
+                if b.explorer || b.can_paste {
+                    rows.push(
+                        r(Paste, "Вставить", "\u{e77f}")
+                            .key("Ctrl+V")
+                            .line()
+                            .enable(b.can_paste),
+                    );
+                    rows.push(create);
+                } else {
+                    rows.push(create.line());
+                }
+                if b.explorer {
+                    rows.push(
+                        r(FolderProperties, "Свойства папки", "\u{e946}")
+                            .key("Alt+Enter")
+                            .line(),
+                    );
+                } else {
+                    rows.extend([
+                        r(Display, "Параметры экрана", "\u{e7f4}").line(),
+                        r(Personalize, "Персонализация", "\u{e790}"),
+                        r(Settings, "Настроить Лунокрай", "\u{e713}"),
+                    ]);
+                }
+                rows.push(native);
+                rows
+            }
+            (Self::Background(b), Some(Flyout::View)) => {
+                let mut rows = vec![
+                    r(Size(96), "Крупные значки", "\u{eca5}").check(b.size >= 72),
+                    r(Size(48), "Обычные значки", "\u{e8a9}").check((40..72).contains(&b.size)),
+                    r(Size(32), "Мелкие значки", "\u{f0e2}").check((1..40).contains(&b.size)),
+                ];
+                if !b.explorer {
+                    rows.extend([
+                        r(Arrange, "Автоматически", "\u{e8fd}")
+                            .line()
+                            .check(b.arrange),
+                        r(Snap, "Выровнять по сетке", "\u{f0e2}").check(b.snap),
+                    ]);
+                }
+                rows
+            }
             (Self::Background(b), Some(Flyout::Sort)) => [
                 (Sort::Name, "Имя", "\u{e8d2}"),
                 (Sort::Size, "Размер", "\u{e740}"),
@@ -150,7 +186,7 @@ impl Target {
                 r(SortBy(by), label, glyph).key(key).check(!key.is_empty())
             })
             .into(),
-            (Self::Background(_), Some(Flyout::Create)) => vec![
+            (Self::Background(b), Some(Flyout::Create)) if b.can_create => vec![
                 r(Folder, "Папку", "\u{e8b7}"),
                 r(Document, "Текстовый документ", "\u{e8a5}"),
                 r(Native, "Другие типы файлов", "\u{e712}").line(),
@@ -191,7 +227,10 @@ mod tests {
     use super::*;
     #[test]
     fn background_and_file_operations_cannot_cross() {
-        let bg = Target::Background(Background::default());
+        let bg = Target::Background(Background {
+            can_create: true,
+            ..Background::default()
+        });
         let files = Target::Selected(Selection {
             count: 2,
             rename: true,
@@ -200,10 +239,80 @@ mod tests {
         });
         assert!(!files.allows(None, Action::Rename));
         assert!(!files.allows(None, Action::OpenWith));
+        assert!(!files.allows(None, Action::Paste));
+        assert!(!files.allows(None, Action::FolderProperties));
         assert!(!files.allows(Some(Flyout::Create), Action::Folder));
         assert!(!bg.allows(Some(Flyout::Delete), Action::ConfirmDelete));
         assert!(!bg.allows(None, Action::Cut));
         assert!(bg.allows(Some(Flyout::Create), Action::Document));
+    }
+    #[test]
+    fn explorer_background_uses_folder_actions_and_icon_sizes_only() {
+        use Action::*;
+        let target = Target::Background(Background {
+            explorer: true,
+            size: 48,
+            ..Background::default()
+        });
+        let actions = |sub| {
+            target
+                .rows(sub)
+                .into_iter()
+                .map(|r| r.action)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            actions(None),
+            [
+                Fly(Flyout::View),
+                Fly(Flyout::Sort),
+                Refresh,
+                Paste,
+                Fly(Flyout::Create),
+                FolderProperties,
+                Native,
+            ]
+        );
+        assert_eq!(actions(Some(Flyout::View)), [Size(96), Size(48), Size(32)]);
+        assert!(!target.allows(None, Properties));
+        assert!(target.allows(None, FolderProperties));
+        assert!(target.allows(Some(Flyout::Sort), SortBy(Sort::Name)));
+        let desktop = Target::Background(Background {
+            can_create: true,
+            ..Background::default()
+        });
+        assert!(!desktop.allows(None, FolderProperties));
+        assert!(desktop.allows(Some(Flyout::View), Arrange));
+        assert!(desktop.allows(Some(Flyout::View), Snap));
+        assert!(desktop.allows(None, Settings));
+    }
+    #[test]
+    fn create_and_paste_permissions_are_independent_even_with_a_stale_flyout() {
+        let sub = Some(Flyout::Create);
+        for explorer in [false, true] {
+            for can_create in [false, true] {
+                for can_paste in [false, true] {
+                    let target = Target::Background(Background {
+                        explorer,
+                        can_create,
+                        can_paste,
+                        ..Background::default()
+                    });
+                    assert_eq!(
+                        target.rows(None).iter().any(|r| r.action == Action::Paste),
+                        explorer || can_paste
+                    );
+                    assert_eq!(target.allows(None, Action::Paste), can_paste);
+                    assert_eq!(target.allows(None, Action::Fly(Flyout::Create)), can_create);
+                    assert_eq!(target.rows(sub).is_empty(), !can_create);
+                    for action in [Action::Folder, Action::Document] {
+                        assert!(!target.allows(None, action));
+                        assert_eq!(target.allows(sub, action), can_create);
+                    }
+                    assert!(!target.allows(sub, Action::Paste));
+                }
+            }
+        }
     }
     #[test]
     fn delete_requires_capability_and_separate_confirmation() {

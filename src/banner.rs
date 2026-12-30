@@ -67,7 +67,7 @@ impl Banner {
     }
 }
 impl Bar {
-    pub fn push_banner(&mut self, source: &str, text: &str) {
+    pub fn push_banner(&mut self, token: u64, source: &str, text: &str) {
         if !self.cfg.notice_banners
             || !self.visible
             || self.pause_until.is_some()
@@ -106,16 +106,37 @@ impl Bar {
             18.,
             INK,
         );
-        ui.text(66., 10., width - 112., 24., source, 13.4, ui.accent, 600);
-        ui.raw_text(66., 35., width - 112., 26., text, 14., WHITE, 500);
+        let detail = source == "Windows" && width >= 300.;
+        let edge = if detail { width - 80. } else { width - 43. };
+        if source == "Windows"
+            && let Some((app, status)) = text.rsplit_once("  ·  ")
+        {
+            ui.raw_text(66., 10., edge - 69., 24., app, 13.4, ui.accent, 600);
+            ui.raw_text(66., 35., edge - 69., 26., status, 14., WHITE, 500);
+        } else {
+            ui.text(66., 10., edge - 69., 24., source, 13.4, ui.accent, 600);
+            ui.raw_text(66., 35., edge - 69., 26., text, 14., WHITE, 500);
+        }
         ui.hit(
-            &format!("banner:open:{serial}"),
+            &format!("banner:open:{serial}:{token}"),
             0.,
             0.,
-            width - 42.,
+            edge,
             height,
             "",
         );
+        if detail {
+            ui.button(
+                &format!("banner:detail:{serial}:{token}"),
+                edge,
+                16.,
+                37.,
+                42.,
+                12.,
+                "Показать сообщение",
+            );
+            ui.icon(edge, 16., 37., 42., "\u{e946}", 15., GREY);
+        }
         ui.button(
             &format!("banner:close:{serial}"),
             width - 43.,
@@ -126,7 +147,11 @@ impl Bar {
             "",
         );
         ui.icon(width - 43., 16., 37., 42., "\u{e8bb}", 13., GREY);
-        theme.decorate(&mut ui, 0., self.cfg.glass, None);
+        if let Some(tint) = self.cfg.panel_colors.sections[CONTROL] {
+            theme.tinted(&mut ui, tint);
+        } else {
+            theme.decorate(&mut ui, 0., self.cfg.glass, None);
+        }
         let tray = self.shown[CONTROL];
         let origin = (tray.x + tray.w - 22.).clamp(width * 0.28 + 5., sw - width * 0.28 - 5.);
         let target = Place {
@@ -164,8 +189,12 @@ impl Bar {
         if current && e.kind == Kind::Click {
             self.toast = None;
             self.redraw = true;
-            if e.id.starts_with("banner:open:") {
-                self.switch("notices")
+            if let Some(token) = e.id.rsplit(':').next().and_then(|v| v.parse().ok()) {
+                if e.id.starts_with("banner:open:") {
+                    self.open_notice(token);
+                } else if e.id.starts_with("banner:detail:") {
+                    self.notice_details(token);
+                }
             }
         }
         true

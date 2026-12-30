@@ -43,13 +43,10 @@ impl Sizes {
         self.gap = self.gap.clamp(3, 22);
         self.menus = self.menus.clamp(80, 125);
     }
-    pub(crate) fn scale(self, islands: bool, reserve: f32) -> f32 {
-        // The baseline respects the usual 4 DIP inset. Moving the bar away
-        // from the edge must not silently reduce the chosen scale.
-        let mut base: f32 = if islands { 0.83 } else { 1. };
-        if (36. ..=70.).contains(&reserve) {
-            base = base.min(((reserve - 4.) / HEIGHT).max(0.82));
-        }
+    pub(crate) fn scale(self, islands: bool, _reserve: f32) -> f32 {
+        // The work area follows the strip. Feeding that measurement back
+        // into layout would make the bar grow on each WM_SETTINGCHANGE.
+        let base: f32 = if islands { 0.83 } else { 1. };
         base * self.panel as f32 / 100.
     }
     pub(crate) fn menu_scale(self) -> f32 {
@@ -235,6 +232,8 @@ impl Bar {
         self.apps.set_dock_sizes(sizes.icon, sizes.spacing);
         if !self.safe {
             crate::desktop_menu::set_clearance(self.cfg.clearance());
+            crate::desktop_menu::set_spring(self.cfg.spring_enabled());
+            self.sync_context_style();
         }
     }
     fn update_sizes(&mut self, before: Snapshot, save: bool) {

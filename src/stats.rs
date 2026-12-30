@@ -135,10 +135,15 @@ impl Bar {
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let displays=self.displays.iter().map(|(h,s)|{
             let handle=HWND(*h as _);
+            let (maximized,aligned)=shell::work_area::report(handle);
             let mut r=RECT::default();
             let placed=unsafe{GetWindowRect(handle,&mut r)}.is_ok()
                 && (r.right-r.left,r.bottom-r.top,r.left,r.top)==s.canvas();
             serde_json::json!({"Bounds":[s.left,s.top,s.width,s.height],"Dpi":s.dpi,
+                "ReservedPx":(s.reserved*s.dpi).round() as i32,
+                "RequestedPx":shell::work_area::requested(handle),
+                "Maximized":maximized,"Aligned":aligned,
+                "CalculatedPx":self.geometry().work_depth(*s,self.cfg.overlay_windows||self.cfg.auto_hide),
                 "Active":handle==self.hwnd,"Placed":placed,"Shown":unsafe{IsWindowVisible(handle).as_bool()},
                 "Fullscreen":!self.safe && s.covered_fullscreen()})
         }).collect::<Vec<_>>();
@@ -168,16 +173,29 @@ impl Bar {
         document["UiLanguage"] = serde_json::json!(crate::i18n::language().tag());
         document["LanguagePreference"] = serde_json::json!(self.cfg.language.tag());
         document["Islands"] = serde_json::json!(self.cfg.islands);
+        document["OverlayWindows"] = serde_json::json!(self.cfg.overlay_windows);
         let mut idle = self.geometry();
         idle.active = None;
         document["SizeSettings"] = serde_json::json!({
             "Sizes": self.cfg.sizes, "Bottom": self.cfg.bottom,
             "HeightPx": (idle.row()[crate::layout::APPS].h * self.screen.dpi).round() as i32
         });
+        document["PanelAppearance"] = serde_json::json!({"PanelColors":self.cfg.panel_colors, "Spring":self.cfg.spring_enabled(), "PowerIndicator":self.cfg.islands && self.devices.state.portable, "SystemWidth":self.widths()[crate::layout::CONTROL]});
         document["DesktopMenu"] =
             serde_json::json!(self.desktop_menu.as_ref().is_some_and(|menu| menu.ready()));
+        if let Some(menu) = &self.desktop_menu {
+            document["DesktopClicks"] = menu.counts();
+            document["PanelAppearance"]["ContextMenu"] = menu.appearance();
+        }
         document["CustomPointers"] = serde_json::json!(self.cfg.custom_pointers);
         document["SystemPointers"] = serde_json::json!(self.cfg.system_pointers);
+        document["PointerStyle"] = serde_json::json!({
+            "State": format!("{:?}", crate::pointers::scheme::status(self.primary_hwnd)),
+            "Diagnostic": crate::pointers::scheme::diagnostic(self.primary_hwnd),
+            "Palette": self.cfg.pointer_style.palette,
+            "Scale": self.cfg.pointer_style.scale,
+            "AnimatedInPanel": self.cfg.pointer_style.animated && self.cfg.motion,
+        });
         document["WorkspaceShortcuts"] =
             serde_json::json!((1..=9).filter(|&n| self.spaces.configured(n)).count());
         document["Glass"] = serde_json::json!({"Enabled":self.cfg.glass,"Level":self.cfg.glass_level,"Active":self.renderer.glass_active()});
@@ -185,7 +203,11 @@ impl Bar {
         document["Features"] = serde_json::json!({
             "Theme":self.cfg.themes.name(), "Overrides":self.cfg.themes.overrides(),
             "UseSystemNotifications":self.cfg.windows_notices, "Banners":self.cfg.notice_banners,
-            "Motion":self.cfg.motion, "Calm":self.cfg.calm, "WindowTransition":self.apps.window_fx.running(),
+            "OnlyLunokray":self.cfg.exclusive_banners,
+            "MessageAccess":self.notices.ready(std::time::Instant::now()),
+            "MutedSenders":crate::notices::lease::count(self.primary_hwnd).unwrap_or_default(),
+            "BannerGuard":crate::notices::lease::count(self.primary_hwnd).is_some(),
+            "Motion":self.cfg.motion, "Calm":self.cfg.calm,"Spring":self.cfg.spring, "WindowTransition":self.apps.window_fx.running(),
             "AudioTab":if self.routing.flow==crate::outputs::Flow::Input{"Input"}else{"Output"},
             "BrightnessAvailable":self.devices.state.brightness.is_some(),
             "WindowPreview":self.peek.as_ref().is_some_and(|p| p.large_visible()),

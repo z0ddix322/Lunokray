@@ -76,11 +76,10 @@ impl Selection {
                     .any(|(x, _)| x == key)
         });
     }
-    fn pick(&self, group: usize, page: &str) -> Choice {
+    pub(crate) fn pick(&self, group: usize, page: &str) -> Choice {
         let key = match page {
-            "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "gallery" | "sizes" => {
-                "look"
-            }
+            "themes" | "style" | "wallfiles" | "hotkeys" | "personal" | "pointers" | "gallery"
+            | "sizes" | "colors" => "look",
             "notices_access" => "notices",
             p => p,
         };
@@ -192,8 +191,37 @@ impl Choice {
     pub fn color(self, default: usize) -> u32 {
         COLORS[self.accent.unwrap_or(default).min(COLORS.len() - 1)]
     }
+    pub(crate) fn strip_rgb(self) -> u32 {
+        if self.design == 0 {
+            return INK & 0x00ff_ffff;
+        }
+        let s = self.scheme();
+        let avg = |n: u32| (((s.top >> n) & 255) + ((s.bottom >> n) & 255)) / 2;
+        (avg(16) << 16) | (avg(8) << 8) | avg(0)
+    }
     // Transform semantic surfaces only. Covers, icon pixels, status colours, and
     // the hit map stay intact. Glass keeps its own edge and reflection layers.
+    pub(crate) fn tinted(self, ui: &mut Ui, paint: crate::panel_color::Paint) {
+        // The user owns the background. Keep typography and corner radii,
+        // plus all actual album art, previews, swatches and app icons.
+        if self.design != 0 {
+            let s = self.scheme();
+            for op in &mut ui.ops {
+                match op {
+                    Draw::Box(r, rad, c) if *c == CARD && *rad > 0. && r.h >= 24. => {
+                        *rad = s.radius.min(r.w.min(r.h) * 0.49);
+                    }
+                    Draw::Text(_, _, size, _, weight, _, false)
+                        if *size >= 16. && *weight >= 500 =>
+                    {
+                        *weight = (*weight + s.weight).min(800);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        paint.page(ui);
+    }
     pub fn decorate(self, ui: &mut Ui, pad: f32, glass: bool, wall: Option<&Image>) {
         let s = self.scheme();
         let whole = Rect::new(-pad, -pad, ui.width + pad * 2., ui.height + pad * 2.);
@@ -689,13 +717,10 @@ impl Editor {
         let cell = w / 8.;
         for (i, c) in COLORS.iter().copied().enumerate() {
             let x = i as f32 * cell;
-            ui.button(
+            ui.round_button(
                 &format!("theme:c:{i}"),
-                x,
-                346.,
-                cell,
-                44.,
-                15.,
+                Rect::new(x, 346., cell, 44.),
+                38.,
                 crate::views::ACCENT_NAMES[i],
             );
             ui.rect(x + (cell - 30.) * 0.5, 353., 30., 30., 15., c);
@@ -964,6 +989,57 @@ mod tests {
         editor.catalogue_key(27, &cfg);
         assert_eq!(editor.draft.design, 3);
         assert_eq!(cfg.themes, Selection::default());
+    }
+    #[test]
+    fn hover_and_pressed_follow_themed_tiles_without_changing_click_targets() {
+        for design in 0..STYLES.len() {
+            for pressed in [false, true] {
+                let mut ui = Ui::new(334., 480., COLORS[0]);
+                ui.hover = "s:net".into();
+                if pressed {
+                    ui.pressed = ui.hover.clone();
+                }
+                ui.rect(0., 0., 163., 112., 21., CARD);
+                ui.icon(4., 4., 14., 14., "+", 13., WHITE);
+                ui.button("s:net", 0., 0., 163., 112., 18., "");
+                Choice {
+                    design: design as u8,
+                    ..Default::default()
+                }
+                .decorate(&mut ui, 16., true, None);
+                let (i, r, rad) = ui
+                    .ops
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, op)| match op {
+                        Draw::Highlight(r, rad, _) => Some((i, *r, *rad)),
+                        _ => None,
+                    })
+                    .unwrap();
+                let bg = ui
+                    .ops
+                    .iter()
+                    .find_map(|op| match op {
+                        Draw::Box(rect, rad, _) if *rect == r => Some(*rad),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(r, ui.hits[0].rect);
+                assert_eq!(ui.highlight_radius(i, r, rad), bg);
+                assert_eq!(ui.highlight_radius(i, Rect::new(0., 0., 30., 20.), 7.), 7.);
+                let mut swatch = Ui::new(360., 44., COLORS[0]);
+                swatch.hover = "color".into();
+                if pressed {
+                    swatch.pressed = swatch.hover.clone();
+                }
+                let cell = Rect::new(72., 0., 35., 38.);
+                swatch.round_button("color", cell, 32., "");
+                assert_eq!(swatch.hits[0].rect, cell);
+                assert!(
+                    matches!(swatch.ops.as_slice(),[Draw::Box(r,16.,_)] if *r==Rect::new(73.5,3.,32.,32.))
+                );
+            }
+        }
     }
     #[test]
     fn opaque_player_background_does_not_cover_a_custom_theme() {

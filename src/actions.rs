@@ -184,10 +184,14 @@ impl Bar {
     }
     pub fn settings_changed(&mut self) {
         self.sync_sizes();
-        if !self.safe && self.cfg.save(&self.data).is_err() {
-            self.toast("Не удалось сохранить настройки");
-        }
         if !self.safe {
+            let saved = self.cfg.save(&self.data).is_ok();
+            if saved || !(self.cfg.custom_pointers && self.cfg.system_pointers) {
+                self.apply_pointers(false);
+            }
+            if !saved {
+                self.toast("Не удалось сохранить настройки");
+            }
             self.wall
                 .sync(self.primary_hwnd, &self.cfg, std::time::Instant::now());
         }
@@ -207,7 +211,11 @@ impl Bar {
             }
             "s:calm" => {
                 cfg.motion = true;
-                cfg.calm = !cfg.calm;
+                (cfg.calm, cfg.spring) = match (cfg.calm, cfg.spring) {
+                    (false, false) => (true, false),
+                    (true, _) => (false, true),
+                    (false, true) => (false, false),
+                };
             }
             "s:player" => cfg.music = !cfg.music,
             "s:seconds" => {
@@ -215,6 +223,7 @@ impl Bar {
                 cfg.seconds = !cfg.seconds;
             }
             "s:games" => cfg.hide_in_games = !cfg.hide_in_games,
+            "s:overlay" => cfg.overlay_windows ^= true,
             "s:autohide" => cfg.auto_hide = !cfg.auto_hide,
             "s:start" => {
                 cfg.start_key = !cfg.start_key;
@@ -255,7 +264,9 @@ impl Bar {
         }
         if (self.page == "spaces" && crate::workspaces::event(self, &event))
             || (self.page == "personal" && self.personal_event(&event))
+            || (self.page == "pointers" && crate::pointers::view::event(self, &event))
             || (self.page == "sizes" && index == N && self.sizing_event(&event))
+            || (self.page == "colors" && index == N && self.color_event(&event))
         {
             return;
         }
@@ -404,7 +415,9 @@ impl Bar {
             "s:calc" => self.toggle("calc"),
             "s:spaces" => self.toggle("spaces"),
             "s:personal" => self.toggle("personal"),
+            "s:pointers" => self.toggle("pointers"),
             "s:sizes" => self.toggle("sizes"),
+            "s:colors" => self.toggle("colors"),
             "s:gallery" => self.toggle("gallery"),
             "s:hub" => self.toggle("hub"),
             "s:controls" => self.toggle("controls"),

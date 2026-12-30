@@ -2,7 +2,9 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
     Some(match s {
         "Сортировка" => ("Sort by", "排序方式"),
         "Обновить" => ("Refresh", "刷新"),
+        "Вставить" => ("Paste", "粘贴"),
         "Создать" => ("New", "新建"),
+        "Свойства папки" => ("Folder properties", "文件夹属性"),
         "Параметры экрана" => ("Display settings", "显示设置"),
         "Персонализация" => ("Personalize", "个性化"),
         "Настроить Лунокрай" => ("Customize Lunokray", "自定义 Lunokray"),

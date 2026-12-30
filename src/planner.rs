@@ -1114,13 +1114,10 @@ impl Planner {
                 if k != 0 {
                     ui.line(439., y, 708., y, 1., 0xff2e2e37);
                 }
-                ui.button(
+                ui.round_button(
                     &format!("p:done:{i}"),
-                    434.,
-                    y + 7.,
-                    34.,
-                    38.,
-                    12.,
+                    Rect::new(434., y + 7., 34., 38.),
+                    30.,
                     if t.done {
                         "Вернуть в работу"
                     } else {

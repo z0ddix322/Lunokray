@@ -1,8 +1,11 @@
 use super::{
+    Host,
     model::{Action, Flyout, Target},
+    motion::{self, Spring},
     scene::{Bounds, Panel},
 };
 use crate::graphics::Renderer;
+use crate::panel_color::MenuStyle;
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{
@@ -20,7 +23,7 @@ pub(super) enum Decision {
 const INTRO: Duration = Duration::from_millis(130);
 const OPEN_DELAY: Duration = Duration::from_millis(155);
 const FRAME: usize = 17;
-fn motion() -> bool {
+fn animations_enabled() -> bool {
     let mut enabled = 0i32;
     unsafe {
         SystemParametersInfoW(
@@ -34,8 +37,11 @@ fn motion() -> bool {
     }
 }
 fn elapsed(start: Option<Instant>, now: Instant) -> f32 {
+    progress(start, now, INTRO)
+}
+fn progress(start: Option<Instant>, now: Instant, duration: Duration) -> f32 {
     start.map_or(1., |s| {
-        (now.saturating_duration_since(s).as_secs_f32() / INTRO.as_secs_f32()).min(1.)
+        (now.saturating_duration_since(s).as_secs_f32() / duration.as_secs_f32()).min(1.)
     })
 }
 fn step(panel: &Panel, hot: Option<Action>, forward: bool) -> Option<Action> {
@@ -72,6 +78,8 @@ pub(super) struct Popup {
     foreground: HWND,
     pending: Option<(Instant, Option<Flyout>)>,
     animate: bool,
+    spring: Option<Spring>,
+    pointer: Option<(f32, f32)>,
     started: Option<Instant>,
     unfolded: Option<Instant>,
     redraw: bool,
@@ -80,7 +88,15 @@ pub(super) struct Popup {
 }
 impl Popup {
     pub fn prepare(target: Target, point: POINT, spare: &mut Option<Renderer>) -> Option<Self> {
-        let mut root = Panel::new(target, None);
+        Self::styled(target, point, spare, MenuStyle::default())
+    }
+    pub fn styled(
+        target: Target,
+        point: POINT,
+        spare: &mut Option<Renderer>,
+        style: MenuStyle,
+    ) -> Option<Self> {
+        let mut root = Panel::styled(target, None, style);
         let b = Bounds::locate(point, &mut root)?;
         // Keep only one reusable surface and font cache. Never retain a
         // selection, hit test, foreground window or menu model between clicks.
@@ -96,6 +112,8 @@ impl Popup {
         };
         renderer.surface.origin = b.origin;
         root.update(&mut renderer, None, None, None, b.left).ok()?;
+        let animate = animations_enabled();
+        let spring = Spring::selected(animate, point, b, root.pose(1., b.left, b.up));
         Some(Self {
             target,
             layout: b,
@@ -107,7 +125,9 @@ impl Popup {
             dismiss_on_up: None,
             foreground: HWND::default(),
             pending: None,
-            animate: motion(),
+            animate,
+            spring,
+            pointer: None,
             started: None,
             unfolded: None,
             redraw: false,
@@ -117,6 +137,33 @@ impl Popup {
     }
     pub fn recycle(self) -> Renderer {
         self.renderer
+    }
+    // The interactive HWND has already been hidden and capture released.
+    // The short exit uses only cached artwork on a disabled, click-through
+    // surface. Neither the selection nor a command handler travels with it.
+    pub fn dismiss(self, spare: &mut Option<Renderer>, serial: u32) -> Option<Closing> {
+        if let Some(spring) = self.spring
+            && let Some(host) = Host::create(true)
+            && self.renderer.surface.show(host.0, None).is_ok()
+            && unsafe { SetTimer(Some(host.0), FRAME, 12, None) } != 0
+        {
+            let duration = spring.outro(self.root.pose(1., self.layout.left, self.layout.up));
+            unsafe {
+                let _ = ShowWindow(host.0, SW_SHOWNOACTIVATE);
+            }
+            return Some(Closing {
+                host,
+                serial,
+                spring,
+                duration,
+                started: Instant::now(),
+                renderer: self.renderer,
+                root: self.root,
+                child: self.child.map(|(_, panel)| panel),
+            });
+        }
+        *spare = Some(self.recycle());
+        None
     }
     pub fn warm() -> Option<Renderer> {
         let screen = crate::shell::Screen::primary();
@@ -163,8 +210,12 @@ impl Popup {
     fn expand(&mut self, f: Option<Flyout>, keyboard: bool) {
         self.pending = None;
         if self.sub() != f {
+            if self.spring.is_some() {
+                self.started = None;
+                self.pointer = None;
+            }
             self.child = f.map(|s| {
-                let mut panel = Panel::new(self.target, Some(s));
+                let mut panel = Panel::styled(self.target, Some(s), self.root.style);
                 panel.attach(&self.root, s, self.layout.left);
                 (s, panel)
             });
@@ -182,6 +233,15 @@ impl Popup {
         self.expand(None, false);
         self.hover(Some(Action::Fly(f)));
         None
+    }
+    fn map_point(&self, p: (f32, f32)) -> (f32, f32) {
+        if self.started.is_some()
+            && let Some(s) = self.spring
+        {
+            s.inverse(self.root.pose(1., self.layout.left, self.layout.up), p)
+        } else {
+            p
+        }
     }
     fn hit(&self, p: (f32, f32)) -> Option<Action> {
         self.child
@@ -243,7 +303,15 @@ impl Popup {
             VK_ESCAPE => self.back(),
             VK_F10 if shift => self.commit(Action::Native, true),
             VK_F5 if self.sub().is_none() => self.commit(Action::Refresh, true),
-            VK_RETURN if alt && self.sub().is_none() => self.commit(Action::Properties, true),
+            VK_RETURN if alt && self.sub().is_none() => self.commit(
+                if matches!(self.target, Target::Background(b) if b.explorer) {
+                    Action::FolderProperties
+                } else {
+                    Action::Properties
+                },
+                true,
+            ),
+            VK_V if control && self.sub().is_none() => self.commit(Action::Paste, true),
             VK_C if control && self.sub().is_none() => self.commit(Action::Copy, true),
             VK_X if control && self.sub().is_none() => self.commit(Action::Cut, true),
             VK_F2 if self.sub().is_none() => self.commit(Action::Rename, true),
@@ -280,6 +348,18 @@ impl Popup {
             _ => None,
         }
     }
+    fn opening(&self, now: Instant) -> f32 {
+        if self.spring.is_some() {
+            progress(self.started, now, motion::INTRO)
+        } else {
+            elapsed(self.started, now)
+        }
+    }
+    fn hold(&self) -> bool {
+        self.spring.is_some()
+            && self.started.is_some()
+            && (self.pressed.is_some() || self.dismiss_on_up.is_some())
+    }
     fn paint(&mut self, now: Instant) -> Result<()> {
         if self.redraw {
             let sub = self.sub();
@@ -301,45 +381,69 @@ impl Popup {
             }
             self.redraw = false;
         }
+        let pose = if let Some(s) = self.spring {
+            let end = self.root.pose(1., self.layout.left, self.layout.up);
+            if self.hold() {
+                s.root
+            } else {
+                s.opening(end, self.opening(now))
+            }
+        } else {
+            self.root
+                .pose(self.opening(now), self.layout.left, self.layout.up)
+        };
+        let mut child_pose = None;
         self.renderer.begin();
-        let mut result = self.root.paint(
-            &self.renderer,
-            elapsed(self.started, now),
-            self.layout.left,
-            self.layout.up,
-        );
+        let mut result = self.root.paint_at(&self.renderer, pose);
         if result.is_ok()
             && let Some((_, panel)) = self.child.as_ref()
         {
-            result = panel.paint(
-                &self.renderer,
-                elapsed(self.unfolded, now),
-                self.layout.left,
-                false,
-            );
+            let p = panel.pose(elapsed(self.unfolded, now), self.layout.left, false);
+            result = panel.paint_at(&self.renderer, p);
+            child_pose = Some(p.aligned(self.layout.dpi));
         }
         let finish = self.renderer.finish();
-        result.and(finish)
+        result.and(finish)?;
+        if let Some(s) = self.spring.as_mut() {
+            s.root = pose.aligned(self.layout.dpi);
+            s.child = child_pose;
+        }
+        Ok(())
     }
     fn frame(&mut self, hwnd: HWND, force: bool) -> bool {
         let now = Instant::now();
+        let moving = self.started.is_some() && !self.hold();
+        // A stationary pointer can cross several moving rows. Mark the one
+        // under it now and defer opening any submenu until the root settles.
+        if moving && let (Some(mut s), Some(point)) = (self.spring, self.pointer) {
+            let end = self.root.pose(1., self.layout.left, self.layout.up);
+            s.root = s.opening(end, self.opening(now)).aligned(self.layout.dpi);
+            self.mouse(s.inverse(end, point));
+        }
         if let Some((time, next)) = self.pending
+            && (self.spring.is_none() || self.started.is_none())
             && now.duration_since(time) >= OPEN_DELAY
         {
             self.expand(next, false);
         }
-        if force || self.redraw || self.started.is_some() || self.unfolded.is_some() {
+        if force || self.redraw || moving || self.unfolded.is_some() {
             if self.paint(now).is_err() || self.renderer.surface.show(hwnd, None).is_err() {
                 return false;
             }
-            if elapsed(self.started, now) >= 1. {
+            if moving && self.opening(now) >= 1. {
                 self.started = None;
+                if let Some(point) = self.pointer.take() {
+                    self.mouse(point);
+                }
             }
             if elapsed(self.unfolded, now) >= 1. {
                 self.unfolded = None;
             }
         }
-        let cadence = if self.started.is_some() || self.unfolded.is_some() || self.pending.is_some()
+        let cadence = if self.started.is_some() && !self.hold()
+            || self.unfolded.is_some()
+            || self.pending.is_some()
+            || self.redraw
         {
             12
         } else {
@@ -356,12 +460,16 @@ impl Popup {
     pub fn handle(&mut self, msg: &MSG, source: HWND) -> Option<Decision> {
         let hwnd = msg.hwnd;
         let pos = msg.lParam.0;
-        let point = (
+        let raw = (
             (pos as i16) as f32 / self.layout.dpi,
             ((pos >> 16) as i16) as f32 / self.layout.dpi,
         );
+        let point = self.map_point(raw);
         match msg.message {
             WM_MOUSEMOVE => {
+                if self.spring.is_some() && self.started.is_some() {
+                    self.pointer = Some(raw);
+                }
                 if !self.watching_leave {
                     let mut tracking = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -380,6 +488,7 @@ impl Popup {
                 crate::pointers::hover(hwnd, id, false);
             }
             WM_MOUSELEAVE => {
+                self.pointer = None;
                 crate::pointers::message(hwnd, msg.message, msg.wParam, msg.lParam);
                 self.watching_leave = false;
                 self.pending = None;
@@ -390,7 +499,11 @@ impl Popup {
                     return None;
                 }
                 self.pending = None;
-                self.started = None;
+                // Hold the last presented transform from down to up. A
+                // growing row must never turn a click into another action.
+                if self.spring.is_none() {
+                    self.started = None;
+                }
                 self.unfolded = None;
                 self.pressed = self.hit(point);
                 self.hover(self.pressed);
@@ -449,6 +562,7 @@ impl Popup {
                 return Some(Decision::Close);
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                self.pointer = None;
                 let key = VIRTUAL_KEY(msg.wParam.0 as u16);
                 if msg.lParam.0 & (1 << 30) == 0
                     || matches!(key, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
@@ -479,6 +593,50 @@ impl Popup {
     }
 }
 
+pub(super) struct Closing {
+    host: Host,
+    serial: u32,
+    spring: Spring,
+    started: Instant,
+    duration: Duration,
+    renderer: Renderer,
+    root: Panel,
+    child: Option<Panel>,
+}
+
+impl Closing {
+    pub fn hwnd(&self) -> HWND {
+        self.host.0
+    }
+    pub fn recycle(self) -> Renderer {
+        self.renderer
+    }
+    pub fn tick(&self, msg: &MSG, serial: u32) -> bool {
+        if self.serial != serial || msg.message != WM_TIMER || msg.wParam.0 != FRAME {
+            return false;
+        }
+        self.frame(Instant::now())
+    }
+    fn frame(&self, now: Instant) -> bool {
+        let t = progress(Some(self.started), now, self.duration);
+        if t >= 1. {
+            return false;
+        }
+        let motion = self.spring;
+        self.renderer.begin();
+        let mut result = self
+            .root
+            .paint_at(&self.renderer, motion.closing(motion.root, t));
+        if result.is_ok()
+            && let (Some(panel), Some(p)) = (&self.child, motion.child)
+        {
+            result = panel.paint_at(&self.renderer, motion.closing(p, t));
+        }
+        let finish = self.renderer.finish();
+        result.and(finish).is_ok() && self.renderer.surface.show(self.hwnd(), None).is_ok()
+    }
+}
+
 /// Run on the private acceptance desktop. Exercise a real layered HWND,
 /// capture and release. Stop at the decision boundary, before any Shell verbs.
 #[cfg(feature = "review")]
@@ -486,6 +644,8 @@ pub(crate) fn check_private_popup() {
     use super::{Host, model::Selection};
     assert!(crate::shell::tray().is_none());
     let screen = crate::shell::Screen::primary();
+    super::fixture::check_list();
+    super::folder_fixture::check_folder();
     let host = Host::new().expect("private desktop menu");
     let hwnd = host.0;
     let center = POINT {
@@ -514,6 +674,7 @@ pub(crate) fn check_private_popup() {
             (Target::Background(Default::default()), Action::Settings)
         };
         let mut menu = Popup::prepare(target, center, &mut spare).expect("popup layout");
+        menu.spring = None;
         let panel = &menu.root;
         let r = panel
             .buttons
@@ -552,12 +713,109 @@ pub(crate) fn check_private_popup() {
         assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
         spare = Some(menu.recycle());
     }
+    super::input::check_repeat(hwnd, center, &mut spare);
+    check_private_spring(hwnd, center, &mut spare);
+}
+
+#[cfg(feature = "review")]
+fn check_private_spring(hwnd: HWND, point: POINT, spare: &mut Option<Renderer>) {
+    // The test uses an explicit synthetic motion mode regardless of the
+    // machine's settings. No global setting or real command is touched.
+    let mut menu = Popup::prepare(Target::Background(Default::default()), point, spare).unwrap();
+    let b = menu.layout;
+    let end = menu.root.pose(1., b.left, b.up);
+    menu.animate = true;
+    menu.spring = Some(Spring::new(point, b, end));
+    assert!(menu.show(hwnd));
+    let start = Instant::now();
+    menu.started = Some(start);
+    menu.paint(start + Duration::from_millis(70)).unwrap();
+    menu.renderer.surface.show(hwnd, None).unwrap();
+    let shown = menu.spring.unwrap().root;
+    assert!(shown.w < end.w);
+    let button = menu
+        .root
+        .buttons
+        .iter()
+        .find(|b| b.row.action == Action::Settings)
+        .unwrap()
+        .rect;
+    let x = menu.root.bounds.x + button.x + button.w / 2.;
+    let y = menu.root.bounds.y + button.y + button.h / 2.;
+    let px = ((shown.x + (x - end.x) * shown.w / end.w) * b.dpi).round() as i32;
+    let py = ((shown.bottom + (y - end.bottom) * shown.h / end.h) * b.dpi).round() as i32;
+    let click = |message| MSG {
+        hwnd,
+        message,
+        lParam: LPARAM((px | (py << 16)) as isize),
+        ..Default::default()
+    };
+    assert_eq!(menu.handle(&click(WM_LBUTTONDOWN), hwnd), None);
+    assert_eq!(menu.pressed, Some(Action::Settings));
+    assert!(menu.refresh(&click(WM_LBUTTONDOWN)));
+    assert_eq!(menu.spring.unwrap().root, shown);
+    assert_eq!(
+        menu.handle(&click(WM_LBUTTONUP), hwnd),
+        Some(Decision::Invoke(None, Action::Settings))
+    );
+    Popup::hide(hwnd);
+    let exit = menu.dismiss(spare, 11).expect("passive exit");
+    let ghost = exit.hwnd();
+    assert_ne!(ghost, hwnd);
+    unsafe {
+        assert!(GetCapture().is_invalid());
+        assert!(IsWindowVisible(ghost).as_bool());
+        assert_ne!(GetForegroundWindow(), ghost);
+        assert_ne!(
+            WindowFromPoint(POINT {
+                x: b.origin.x + px,
+                y: b.origin.y + py
+            }),
+            ghost
+        );
+    }
+    let coverage = || {
+        exit.renderer
+            .surface
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 8)
+            .count()
+    };
+    let area = coverage();
+    assert!(exit.frame(exit.started + exit.duration / 2));
+    let remaining = coverage();
+    assert!(remaining > 0 && remaining < area);
+    assert!(!exit.frame(exit.started + exit.duration));
+    let timer = MSG {
+        hwnd: ghost,
+        message: WM_TIMER,
+        wParam: WPARAM(FRAME),
+        ..Default::default()
+    };
+    assert!(!exit.tick(&timer, 12));
+    *spare = Some(exit.recycle());
+    assert!(!unsafe { IsWindowVisible(ghost) }.as_bool());
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::model::Selection;
     use super::*;
+    #[test]
+    fn only_the_outgoing_window_is_disabled_and_click_through() {
+        let (interactive, normal) = super::super::host_styles(false);
+        let (passive, ghost) = super::super::host_styles(true);
+        assert_eq!(
+            interactive,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+        );
+        assert_eq!(normal, WS_POPUP);
+        assert_eq!(passive, interactive | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
+        assert_eq!(ghost, normal | WS_DISABLED);
+    }
     #[test]
     fn disabled_items_are_skipped_in_both_directions() {
         let panel = Panel::new(

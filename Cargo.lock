@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "lunokray"
-version = "2.9.0"
+version = "2.10.7"
 dependencies = [
  "chrono",
  "serde",

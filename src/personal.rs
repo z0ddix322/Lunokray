@@ -5,7 +5,6 @@ use crate::{
     ui::*,
     views::header,
 };
-use std::sync::OnceLock;
 
 fn toggle(ui: &mut Ui, y: f32, id: &str, glyph: &str, title: &str, tip: &str, on: bool) {
     ui.button(id, 3., y, 378., 45., 14., tip);
@@ -82,7 +81,11 @@ pub(crate) fn draw(bar: &Bar, ui: &mut Ui) {
         "personal:islands",
         "\u{e737}",
         "Компактные островки",
-        "Сеть, громкость, наушники и заряд",
+        if bar.devices.state.portable {
+            "Сеть, звук и заряд батареи"
+        } else {
+            "Сеть и звук"
+        },
         bar.cfg.islands,
     );
     toggle(
@@ -90,7 +93,7 @@ pub(crate) fn draw(bar: &Bar, ui: &mut Ui) {
         225.,
         "personal:menu",
         "\u{e8a4}",
-        "Меню рабочего стола",
+        "Меню рабочего стола и файлов",
         "Shift + ПКМ открывает меню Windows",
         bar.cfg.desktop_menu,
     );
@@ -104,9 +107,8 @@ pub(crate) fn draw(bar: &Bar, ui: &mut Ui) {
         "Наводите указатель на образцы",
         bar.cfg.custom_pointers,
     );
-    static PREVIEW: OnceLock<Image> = OnceLock::new();
-    let preview = PREVIEW.get_or_init(|| crate::pointers::gallery(96));
-    ui.image(21., 320., 342., 76., 0., preview);
+    let preview = crate::pointers::view::preview(&bar.cfg);
+    ui.image(21., 320., 342., 76., 0., &preview);
     for i in 0..17 {
         let x = 21. + 38. * (i % 9) as f32 + if i >= 9 { 19. } else { 0. };
         let y = 320. + (i / 9) as f32 * 38.;
@@ -184,19 +186,56 @@ pub(crate) fn draw(bar: &Bar, ui: &mut Ui) {
     ui.icon(350., 447., 26., 53., "\u{e76c}", 13., WHITE);
 }
 impl Bar {
+    pub(crate) fn context_style(&self) -> crate::panel_color::MenuStyle {
+        crate::panel_color::MenuStyle::from_config(&self.cfg, self.screen.reserved)
+    }
+    pub(crate) fn sync_context_style(&self) {
+        if let Some(menu) = &self.desktop_menu {
+            menu.set_style(self.context_style());
+        }
+    }
+    /// Retry the already approved session only. Neither this command nor
+    /// the button can enable system pointers or persist new settings.
+    pub(crate) fn retry_pointers(&mut self) {
+        if self.safe || self.guard.is_none() || self.pause_until.is_some() {
+            return;
+        }
+        if crate::pointers::scheme::status(self.primary_hwnd).can_retry(&self.cfg) {
+            self.apply_pointers(true);
+            self.dirty(crate::layout::CONTROL);
+        }
+    }
+
+    pub(crate) fn apply_pointers(&mut self, retry: bool) {
+        use crate::pointers::{
+            self,
+            scheme::{self, Status},
+        };
+        if self.safe {
+            return;
+        }
+        let enabled = self.pause_until.is_none() && self.cfg.custom_pointers;
+        let changed =
+            pointers::configure(enabled.then(|| pointers::Design::from_config(&self.cfg)));
+        let current = scheme::status(self.primary_hwnd);
+        let refresh = retry || (changed && matches!(current, Status::Active | Status::Pending));
+        let system = enabled && self.guard.is_some() && self.cfg.system_pointers;
+        if !scheme::request(self.primary_hwnd, system, refresh) && system {
+            self.toast(tr("Курсоры Windows не изменены"));
+        }
+    }
     pub(crate) fn apply_personal(&mut self) {
         if self.safe {
             return;
         }
         let active = self.pause_until.is_none();
-        crate::pointers::configure(self.cfg.custom_pointers && active);
-        let _ = crate::pointers::scheme::request(
-            self.primary_hwnd,
-            active && self.guard.is_some() && self.cfg.system_pointers && self.cfg.custom_pointers,
-        );
+        self.apply_pointers(false);
         if active && self.cfg.desktop_menu {
             if self.desktop_menu.is_none() {
-                self.desktop_menu = crate::desktop_menu::DesktopMenu::start(self.primary_hwnd);
+                self.desktop_menu = crate::desktop_menu::DesktopMenu::start(
+                    self.primary_hwnd,
+                    self.context_style(),
+                );
                 if self.desktop_menu.is_none() {
                     self.cfg.desktop_menu = false;
                     self.toast(tr("Сейчас доступно меню Windows"));
@@ -210,7 +249,6 @@ impl Bar {
         if e.kind != Kind::Click {
             return false;
         }
-        let pointer_change = matches!(e.id.as_str(), "personal:pointer" | "personal:system");
         if e.id != "personal:system" {
             self.pointer_confirm = false;
         }
@@ -252,9 +290,6 @@ impl Bar {
             _ => return false,
         }
         self.settings_changed();
-        if pointer_change {
-            self.apply_personal();
-        }
         true
     }
 }

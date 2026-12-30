@@ -1,4 +1,7 @@
 //! Render test frames from the application's own display list only. No desktop capture.
+#[cfg(test)]
+mod color_guide;
+mod colors;
 mod experience;
 mod sizing;
 mod taskbar;
@@ -29,7 +32,7 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
         {
             for op in &l.ui.ops {
                 use crate::ui::Draw;
-                if let Draw::Text(_, s, ..) | Draw::Field(_, _, _, s, _) = op
+                if let Draw::Text(_, s, ..) | Draw::Field(_, _, _, s, ..) = op
                     && s.chars().any(|c| matches!(c, 'А'..='я' | 'Ё' | 'ё'))
                 {
                     lines.insert(s.clone());
@@ -62,6 +65,21 @@ fn save(bar: &Bar, dir: &Path, name: &str) -> Result<()> {
             | "gallery-tiles"
             | "controls-tiles"
             | "personal"
+            | "pointers"
+            | "pointers-confirm"
+            | "look-glass"
+            | "file-search"
+            | "file-launcher"
+            | "notices_access"
+            | "colors"
+            | "colors-light"
+            | "colors-clear"
+            | "colors-custom"
+            | "island-desktop"
+            | "island-laptop"
+            | "music-file-hover"
+            | "music-file-pressed"
+            | "colors-scoped"
             | "sizes"
             | "sizes-large"
             | "sizes-compact"
@@ -121,7 +139,7 @@ fn settle(bar: &mut Bar) -> Result<()> {
     Ok(())
 }
 impl Bar {
-    pub(crate) fn click_id(&mut self, which: &str) -> bool {
+    fn hit_center(&self, which: &str) -> Option<(f32, f32)> {
         let layers = self.menu.iter().map(|(layer, p)| (layer, *p)).chain(
             self.layers
                 .iter()
@@ -135,19 +153,19 @@ impl Bar {
             let r = hit.rect;
             let x = p.x + (l.pad + r.x + r.w / 2.) * p.w / (l.ui.width + l.pad * 2.);
             let y = p.rect().y + (l.pad + r.y + r.h / 2.) * p.h / (l.ui.height + l.pad * 2.);
-            let Some(target) = self.target(x, y) else {
-                return false;
-            };
-            if target.id != which {
-                return false;
-            }
-            self.motion.since = Instant::now() - Duration::from_secs(2);
-            self.mouse_move(x, y);
-            self.mouse_down(x, y, 0);
-            self.mouse_up(x, y, 0);
-            return true;
+            return (self.target(x, y)?.id == which).then_some((x, y));
         }
-        false
+        None
+    }
+    pub(crate) fn click_id(&mut self, which: &str) -> bool {
+        let Some((x, y)) = self.hit_center(which) else {
+            return false;
+        };
+        self.motion.since = Instant::now() - Duration::from_secs(2);
+        self.mouse_move(x, y);
+        self.mouse_down(x, y, 0);
+        self.mouse_up(x, y, 0);
+        true
     }
 }
 /// Drive the same hit-testing and event path as a real mouse using only
@@ -234,7 +252,8 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
     let mut ok = click(bar, "s:look")? && bar.page == "look";
     ok &= click(bar, "s:calm")? && bar.cfg.motion && bar.cfg.calm;
     ok &= click(bar, "s:motion")? && !bar.cfg.motion;
-    ok &= click(bar, "s:calm")? && bar.cfg.motion && !bar.cfg.calm;
+    ok &= click(bar, "s:calm")? && bar.cfg.spring_enabled();
+    ok &= click(bar, "s:calm")? && bar.cfg.motion && !bar.cfg.calm && !bar.cfg.spring;
     check(actions, "three-motion-settings", ok);
     let mut ok = click(bar, "s:themes")? && bar.page == "themes";
     ok &= click(bar, "theme:catalogue")?;
@@ -295,6 +314,7 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
         && click(bar, "s:notices")?
         && bar.page == "notices";
     ok &= click(bar, "notice:access")? && bar.page == "notices_access";
+    save(bar, dir, "notice-options")?;
     ok &= click(bar, "notice:banners")? && !bar.cfg.notice_banners;
     ok &= click(bar, "notice:banners")? && bar.cfg.notice_banners;
     ok &= click(bar, "s:notices")? && bar.page == "notices";
@@ -345,7 +365,7 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
                 && if close {
                     bar.page.is_empty() && bar.notices.unread() == 1
                 } else {
-                    bar.page == "notices" && bar.notices.unread() == 0
+                    bar.page == "calendar" && bar.notices.unread() == 1
                 };
         } else {
             banner_ok = false
@@ -361,6 +381,29 @@ fn exercise_panels(bar: &mut Bar, dir: &Path, actions: &mut Vec<serde_json::Valu
     bar.switch("music");
     settle(bar)?;
     save(bar, dir, "music-playing")?;
+    let mut cover_ok = true;
+    for id in ["m:file", "m:pip", "m:close"] {
+        let Some((x, y)) = bar.hit_center(id) else {
+            cover_ok = false;
+            continue;
+        };
+        bar.mouse_move(x, y);
+        settle(bar)?;
+        cover_ok &= bar.hover == id;
+        if id == "m:file" {
+            save(bar, dir, "music-file-hover")?;
+        }
+        bar.mouse_down(x, y, 0);
+        settle(bar)?;
+        cover_ok &= bar.press.as_ref().is_some_and(|p| p.target.id == id);
+        if id == "m:file" {
+            save(bar, dir, "music-file-pressed")?;
+        }
+        bar.cancel_press();
+        settle(bar)?;
+        cover_ok &= bar.press.is_none() && bar.page == "music";
+    }
+    check(actions, "music-cover-hover-press-cancel", cover_ok);
     let mut ok = click(bar, "m:lyrics")? && bar.page == "music";
     save(bar, dir, "lyrics")?;
     ok &= click(bar, "m:lyrics")? && bar.page == "music";
@@ -1049,7 +1092,7 @@ fn record_offline_walkthrough() {
                 );
                 bar.mouse_down(x, y, 0);
                 bar.mouse_up(x, y, 0);
-                assert_eq!(bar.page, "notices");
+                assert_eq!(bar.page, "calendar");
                 Instant::now()
             }
             id => {
@@ -1105,6 +1148,55 @@ fn example_clip(i: usize) -> PathBuf {
     PathBuf::from(format!("{base} {i}.mp4"))
 }
 
+/// Run the UI regression suite directly under the Rust test runner. Each
+/// language gets a new directory and its own isolated, empty profile.
+#[cfg(test)]
+#[test]
+#[ignore = "renders offscreen frames into a new LUNOKRAY_PREVIEW_DIR"]
+fn render_ui_regression() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    crate::i18n::preview_language();
+    let dir = PathBuf::from(std::env::var_os("LUNOKRAY_PREVIEW_DIR").expect("preview directory"));
+    fs::create_dir(&dir).unwrap();
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+    }
+    let rendered = preview(dir.clone());
+    unsafe {
+        CoUninitialize();
+    }
+    rendered.unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("render.json")).unwrap()).unwrap();
+    for (group, min) in [
+        ("clicks", 220),
+        ("frames", 29),
+        ("partial", 16),
+        ("slides", 5),
+        ("interruptions", 5),
+    ] {
+        let rows = report[group].as_array().unwrap();
+        assert!(rows.len() >= min, "{group} has only {} results", rows.len());
+        for r in rows {
+            let valid = match group {
+                "clicks" => r["clicked"] == true && r["ok"] == true,
+                "frames" => r["same"] == true && r["diff_alpha"] == 0,
+                "partial" => r["partial"] == true && r["pixel_diff"] == 0,
+                "slides" => ["blank", "monotone", "pixel_match", "returned"]
+                    .iter()
+                    .all(|key| r[*key] == true),
+                "interruptions" => r["ok"] == true && r["samples"].as_u64().unwrap() > 100,
+                _ => unreachable!(),
+            };
+            assert!(valid, "{group} {r}");
+        }
+    }
+    assert!(
+        !dir.join("localization.txt").exists(),
+        "untranslated controls in preview"
+    );
+}
+
 pub fn preview(dir: PathBuf) -> Result<()> {
     let data = dir.join("scratch");
     fs::create_dir_all(&data).map_err(|_| Error::from_hresult(E_FAIL))?;
@@ -1112,6 +1204,8 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         let (w, h, bgra) = crate::desktop_menu::preview(items)?;
         write(&dir, &format!("menu-{name}-{w}x{h}.bgra"), &bgra)?;
     }
+    let (w, h, bgra) = crate::desktop_menu::preview_folder()?;
+    write(&dir, &format!("menu-explorer-{w}x{h}.bgra"), &bgra)?;
     let gallery = crate::pointers::gallery(128);
     write(&dir, "pointers.bgra", &gallery.bgra)?;
     let screen = Screen {
@@ -1240,6 +1334,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         "clock",
         "hub",
         "look",
+        "colors",
         "sizes",
         "personal",
         "gallery",
@@ -1483,6 +1578,7 @@ pub fn preview(dir: PathBuf) -> Result<()> {
         settle(&mut bar)?;
     }
     sizing::exercise(&mut bar, &dir, &mut actions)?;
+    colors::exercise(&mut bar, &dir, &mut actions)?;
     experience::exercise(&mut bar, &dir, &mut actions)?;
     exercise_panels(&mut bar, &dir, &mut actions)?;
     exercise_icons(&mut bar, &dir, &mut actions)?;

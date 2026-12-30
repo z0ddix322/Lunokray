@@ -1,8 +1,12 @@
 //! Only one layered window. Both the pixel buffer and its desktop rectangle stay fixed.
 //! Draw all layers off screen, then submit their common frame in a single call.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod frame;
 #[path = "glass.rs"]
 mod glass;
+#[cfg(test)]
+#[path = "glass/glass_colors.rs"]
+mod glass_colors;
 use crate::{
     edit::{self, Editor, FieldMap},
     layout::Place,
@@ -96,7 +100,7 @@ impl Layer {
     }
     pub fn value(&self, which: &str) -> Option<&str> {
         self.ui.ops.iter().find_map(|op| {
-            if let Draw::Field(_, id, v, _, _) = op {
+            if let Draw::Field(_, id, v, ..) = op {
                 if id == which { Some(v.as_str()) } else { None }
             } else {
                 None
@@ -265,6 +269,7 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     paint: Paint,
     glass: Option<glass::Glass>,
+    frame: frame::Frame,
     pub surface: Surface,
     bound: Option<RECT>,
 }
@@ -296,6 +301,7 @@ impl Renderer {
                 rt,
                 brush,
                 glass: None,
+                frame: frame::Frame::default(),
                 paint: Paint {
                     glass: false,
                     factory,
@@ -408,9 +414,7 @@ impl Renderer {
         self.bound = dirty;
     }
     pub fn begin(&self) {
-        if let Some(glass) = &self.glass {
-            glass.begin();
-        }
+        self.frame.begin();
         unsafe {
             self.rt.BeginDraw();
             if let Some(c) = self.bound {
@@ -427,15 +431,44 @@ impl Renderer {
             self.rt.Clear(None);
         }
     }
-    pub fn bar_backdrop(&self, p: Place, hover: bool, islands: bool) {
-        self.backdrop(p, if hover { 0xff0f0f15 } else { INK });
-        if !islands || p.alpha < 0.001 || p.h >= 132. || p.w <= 1. || p.h <= 1. {
+    pub fn bar_backdrop(
+        &self,
+        p: Place,
+        hover: bool,
+        islands: bool,
+        paint: Option<crate::panel_color::Paint>,
+    ) {
+        self.frame.backdrop(p);
+        self.strip_material(p, hover, islands, paint, p.h);
+    }
+    // A tall context menu is still painted like the resting strip. Its
+    // height must not trigger the expanded-page opacity or colour morph.
+    pub(crate) fn context_backdrop(&self, p: Place, style: crate::panel_color::MenuStyle) {
+        self.strip_material(p, false, style.islands, style.paint, style.height);
+    }
+    fn strip_material(
+        &self,
+        p: Place,
+        hover: bool,
+        islands: bool,
+        paint: Option<crate::panel_color::Paint>,
+        height: f32,
+    ) {
+        let c = if hover { 0xff0f0f15 } else { INK };
+        if let Some(tint) = paint {
+            if p.alpha > 0.001 && p.w > 1. && p.h > 1. {
+                self.custom_bar(p, tint, hover);
+            }
+            return;
+        }
+        self.material_backdrop(p, c, height);
+        if !islands || p.alpha < 0.001 || height >= 132. || p.w <= 1. || p.h <= 1. {
             return;
         }
         let Some(material) = &self.glass else { return };
         // Keep the compact strip dark on bright wallpapers. Uncover the
         // glass progressively, even when a transition is reversed mid-frame.
-        let t = ((132. - p.h) / 88.).clamp(0., 1.);
+        let t = ((132. - height) / 88.).clamp(0., 1.);
         let mut b = color(if hover { 0xff15131c } else { 0xff0c0910 });
         let strength = match material.key.0 {
             1 => 0.55,
@@ -443,6 +476,23 @@ impl Renderer {
             _ => 0.9,
         };
         b.a = p.alpha * strength * t * t * (3. - 2. * t);
+        self.fill(p, b);
+    }
+    fn custom_bar(&self, p: Place, tint: crate::panel_color::Paint, hover: bool) {
+        let alpha = p.alpha.clamp(0., 1.);
+        let opacity = f32::from(100_u8.saturating_sub(tint.transparency)) / 100.;
+        // The entire morph and the expanded menu share one source-over fill.
+        // Leave the lowest clickable alpha even on the first opening frame.
+        let mut ink = color(tint.rgb);
+        ink.a = (alpha * opacity).max(1. / 255.);
+        self.fill(p, ink);
+        if let Some(glass) = &self.glass
+            && p.r > 0.
+        {
+            glass.edges(&self.rt, p, self.surface.dpi, alpha * opacity, hover);
+        }
+    }
+    fn fill(&self, p: Place, b: D2D1_COLOR_F) {
         unsafe {
             self.brush.SetColor(&b);
             self.rt
@@ -450,76 +500,49 @@ impl Renderer {
         }
     }
     pub fn backdrop(&self, p: Place, c: u32) {
+        self.material_backdrop(p, c, p.h);
+    }
+    pub(crate) fn popup_backdrop(
+        &self,
+        p: Place,
+        fallback: u32,
+        tint: Option<crate::panel_color::Paint>,
+    ) {
+        if let Some(tint) = tint {
+            if p.alpha > 0.001 && p.w > 1. && p.h > 1. {
+                self.custom_bar(p, tint, false);
+            }
+        } else {
+            self.backdrop(p, fallback);
+        }
+    }
+    fn material_backdrop(&self, p: Place, c: u32, height: f32) {
         if p.alpha > 0.001 && p.w > 1. && p.h > 1. {
             if let Some(glass) = &self.glass
                 && p.r > 0.
             {
-                glass.draw(&self.rt, p, c, self.surface.dpi);
+                let mut ink = color(c);
+                ink.a *= p.alpha * glass.depth(height, c);
+                self.fill(p, ink);
+                glass.edges(&self.rt, p, self.surface.dpi, p.alpha, c == 0xff0f0f15);
                 return;
             }
-            unsafe {
-                let mut b = color(c);
-                b.a *= p.alpha;
-                self.brush.SetColor(&b);
-                self.rt
-                    .FillRoundedRectangle(&rounded(p.rect(), p.r), &self.brush);
-            }
+            let mut b = color(c);
+            b.a *= p.alpha;
+            self.fill(p, b);
         }
     }
     pub fn composite(&self, bmp: &ID2D1Bitmap, p: Place, alpha: f32) -> Result<()> {
         if alpha * p.alpha < 0.002 || p.w <= 1. || p.h <= 1. {
             return Ok(());
         }
-        if let Some(glass) = &self.glass {
-            glass.remember(bmp, p, p, alpha, 1.);
-        }
+        self.frame.composite(bmp, p, alpha);
         unsafe { paint_bitmap(&self.rt, bmp, p.rect(), p.r, p.alpha * alpha, false) }
     }
-    // Keep the content at a uniform scale; reveal it through the animated outline.
-    // Screenshots are never taken. A rapid interruption can reuse the previous app buffer.
     pub fn freeze(&self, where_: Place) -> Option<ID2D1Bitmap> {
-        if let Some(glass) = &self.glass {
-            return glass.freeze(&self.rt, where_, self.surface.dpi);
-        }
-        let r = where_.rect();
-        let s = self.surface.dpi;
-        let (x, y) = (
-            (r.x * s).round().max(0.) as u32,
-            (r.y * s).round().max(0.) as u32,
-        );
-        let pitch = self.surface.size.cx as u32 * 4;
-        let width = (r.w * s).round() as u32;
-        let height = (r.h * s).round() as u32;
-        if width < 1
-            || height < 1
-            || x + width > self.surface.size.cx as u32
-            || y + height > self.surface.size.cy as u32
-        {
-            return None;
-        }
-        let data = self.surface.pixels();
-        let start = (y * pitch + 4 * x) as usize;
-        let bytes = (width * 4) as usize;
-        let mut own = Vec::with_capacity(bytes * height as usize);
-        for row in 0..height as usize {
-            let offset = start + row * pitch as usize;
-            own.extend_from_slice(data.get(offset..offset + bytes)?);
-        }
-        unsafe {
-            self.rt
-                .CreateBitmap(
-                    D2D_SIZE_U { width, height },
-                    Some(own.as_ptr().cast()),
-                    width * 4,
-                    &D2D1_BITMAP_PROPERTIES {
-                        pixelFormat: format(),
-                        dpiX: 96. * s,
-                        dpiY: 96. * s,
-                    },
-                )
-                .ok()
-        }
+        self.frame.freeze(&self.rt, where_, self.surface.dpi)
     }
+    // Keep the content at a uniform scale and reveal it through the animated outline.
     pub fn reveal(
         &self,
         bmp: &ID2D1Bitmap,
@@ -531,9 +554,7 @@ impl Renderer {
         if opacity * p.alpha < 0.003 || p.w <= 1. || p.h <= 1. {
             return Ok(());
         }
-        if let Some(glass) = &self.glass {
-            glass.remember(bmp, p, reference, opacity, zoom);
-        }
+        self.frame.remember(bmp, p, reference, opacity, zoom);
         paint_reveal(&self.rt, bmp, p, reference, opacity, zoom)
     }
     pub fn finish(&self) -> Result<()> {
@@ -802,8 +823,15 @@ impl Paint {
         fields: &mut HashMap<String, FieldMap>,
         grid: PixelGrid,
     ) -> Result<()> {
-        for op in &ui.ops {
+        for (index, op) in ui.ops.iter().enumerate() {
             match op {
+                Draw::Highlight(r, fallback, c) => {
+                    if r.w > 0. && r.h > 0. {
+                        let rad = ui.highlight_radius(index, *r, *fallback);
+                        ink.SetColor(&color(*c));
+                        rt.FillRoundedRectangle(&rounded(*r, rad), ink);
+                    }
+                }
                 Draw::Box(r, rad, c) => {
                     if r.w > 0. && r.h > 0. {
                         if self.glass && glass::panel(rt, ink, *r, *rad, *c, grid) {
@@ -931,7 +959,12 @@ impl Paint {
                     rt.FillRoundedRectangle(&rounded(*r, *rad), &brush);
                 }
 
-                Draw::Field(r, id, value, placeholder, multi) => {
+                Draw::Field(r, id, value, placeholder, multi, custom) => {
+                    let colors = custom.unwrap_or(FieldInk {
+                        text: WHITE,
+                        placeholder: if self.glass { glass::label(GREY) } else { GREY },
+                        caret: ui.accent,
+                    });
                     let focus = id == &editor.focus;
                     let size = if *multi {
                         15.
@@ -1009,7 +1042,7 @@ impl Paint {
                             )
                             .is_ok()
                         {
-                            ink.SetColor(&color((ui.accent & 0xffffff) | 0x77000000));
+                            ink.SetColor(&color((colors.caret & 0xffffff) | 0x66000000));
                             for item in locations {
                                 rt.FillRectangle(
                                     &rect(Rect::new(item.left, item.top, item.width, item.height)),
@@ -1019,7 +1052,7 @@ impl Paint {
                         }
                     }
                     if value.is_empty() {
-                        ink.SetColor(&color(if self.glass { glass::label(GREY) } else { GREY }));
+                        ink.SetColor(&color(colors.placeholder));
                         let s: Vec<_> = placeholder.encode_utf16().collect();
                         rt.DrawText(
                             &s,
@@ -1030,7 +1063,7 @@ impl Paint {
                             DWRITE_MEASURING_MODE_NATURAL,
                         );
                     } else {
-                        ink.SetColor(&color(WHITE));
+                        ink.SetColor(&color(colors.text));
                         rt.DrawTextLayout(
                             point(r.x - sx, r.y - sy),
                             &layout,
@@ -1040,7 +1073,7 @@ impl Paint {
                     }
                     if let Some((x, y, h)) = cursor {
                         let x = (r.x + x - sx).round() + 0.5;
-                        ink.SetColor(&color(ui.accent));
+                        ink.SetColor(&color(colors.caret));
                         rt.DrawLine(
                             point(x, r.y + y - sy + 1.),
                             point(x, r.y + y - sy + h - 1.),

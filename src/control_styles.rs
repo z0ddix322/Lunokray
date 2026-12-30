@@ -102,7 +102,7 @@ fn pairing(bar: &Bar, ui: &mut Ui, y: f32, columns: bool, bright: bool) {
         let dark = columns && bright;
         let ink = if dark { INK } else { WHITE };
         ui.rect(x, y, w, h, 21., if dark { fill } else { CARD });
-        ui.raw_button(id, x, y, w, h, 18., title);
+        ui.raw_button(id, x, y, w, h, 21., title);
         if columns {
             ui.icon(
                 x + 12.,

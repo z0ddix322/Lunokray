@@ -28,6 +28,8 @@ pub struct State {
     pub wifi: Option<bool>,
     pub ssid: Option<String>,
     pub band: Option<&'static str>,
+    // Determined once at startup, independent of mains power and accessories.
+    pub portable: bool,
     pub battery: Option<bool>,
     pub charge: Option<u8>,
     pub charging: Option<bool>,
@@ -43,6 +45,7 @@ impl State {
             wifi: Some(true),
             ssid: Some(crate::i18n::pick("Дом", "Studio", "工作室").into()),
             band: Some("5 ГГц"),
+            portable: true,
             battery: Some(true),
             charge: Some(84),
             charging: Some(true),
@@ -54,6 +57,7 @@ impl State {
     }
 
     fn replace_status(&mut self, mut status: Self) -> bool {
+        status.portable = self.portable;
         status.brightness = self.brightness;
         status.reading = self.reading;
         status.brightness_error = self.brightness_error;
@@ -176,7 +180,7 @@ impl Devices {
             state: if preview {
                 State::preview()
             } else {
-                State::default()
+                status::initial_state()
             },
             preview,
             open: false,

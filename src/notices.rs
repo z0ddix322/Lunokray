@@ -1,6 +1,10 @@
 //! Only explicit opt-in can request or enumerate Windows notifications.
 //! No notification content in logs, settings, clipboard or files. Dismissal is local.
+mod banner_settings;
+pub(crate) mod lease;
+mod link;
 use crate::i18n::{
+    pick,
     planner::{columns, date_pattern},
     tr,
 };
@@ -48,6 +52,8 @@ struct Item {
     title: String,
     detail: String,
     action: Option<Alarm>,
+    model: String,
+    system_banner_off: bool,
     seen: bool,
 }
 impl Item {
@@ -97,6 +103,9 @@ pub struct Center {
     page: usize,
     detail: Option<u64>,
     confirm: bool,
+    banner_confirm: bool,
+    last_read: Option<Instant>,
+    active_senders: Option<usize>,
     demo: bool,
 }
 fn short(s: &str, n: usize) -> String {
@@ -114,6 +123,12 @@ fn decode(n: UserNotification) -> Option<Item> {
     let id = n.Id().ok()?;
     let time = n.CreationTime().ok()?.UniversalTime;
     let at = time.checked_div(10_000)?.checked_sub(11_644_473_600_000)?;
+    let model = n
+        .AppInfo()
+        .and_then(|a| a.AppUserModelId())
+        .ok()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
     let source = n
         .AppInfo()
         .and_then(|a| a.DisplayInfo())
@@ -147,10 +162,12 @@ fn decode(n: UserNotification) -> Option<Item> {
         title,
         detail,
         action: None,
+        system_banner_off: false,
+        model,
         seen: false,
     })
 }
-fn fetch() -> Result<Vec<Item>, State> {
+fn fetch(replace: bool) -> Result<Vec<Item>, State> {
     let api = Listener::Current().map_err(|_| State::Unavailable)?;
     if api.GetAccessStatus().map_err(|_| State::Unavailable)? != Access::Allowed {
         return Err(State::Denied);
@@ -165,11 +182,24 @@ fn fetch() -> Result<Vec<Item>, State> {
         .collect();
     recent.sort_by_key(|r| std::cmp::Reverse(r.0));
     // Decode at most the visible history, even if Windows retains many more.
-    let items = recent
+    let mut items: Vec<_> = recent
         .into_iter()
         .take(LIMIT)
         .filter_map(|(_, n)| decode(n))
         .collect();
+    // History-only users never need a registry read. When taking over
+    // banners check only fresh sources, once per app in this batch.
+    if replace {
+        let now = Local::now().timestamp_millis();
+        let mut muted = std::collections::BTreeMap::new();
+        for item in &mut items {
+            if now.abs_diff(item.at) < 15000 && !item.model.is_empty() {
+                item.system_banner_off = *muted
+                    .entry(item.model.as_str())
+                    .or_insert_with(|| banner_settings::muted(&item.model));
+            }
+        }
+    }
     if api.GetAccessStatus().ok() != Some(Access::Allowed) {
         return Err(State::Denied);
     }
@@ -194,7 +224,7 @@ impl Center {
         self.serial = self.serial.wrapping_add(1);
         self.serial
     }
-    fn local(&mut self, alarm: Alarm, msg: String) {
+    fn local(&mut self, alarm: Alarm, msg: String) -> u64 {
         let token = self.id();
         self.rows.insert(
             0,
@@ -207,6 +237,8 @@ impl Center {
                 detail: String::new(),
                 seen: false,
                 action: Some(alarm),
+                model: String::new(),
+                system_banner_off: false,
             },
         );
         let mut n = 0;
@@ -216,12 +248,23 @@ impl Center {
                 n <= LIMIT
             }
         });
+        token
     }
     pub(crate) fn banner_id(&mut self) -> u64 {
         self.id()
     }
     pub fn unread(&self) -> usize {
         self.rows.iter().filter(|i| !i.seen).count()
+    }
+    pub(crate) fn ready(&self, now: Instant) -> bool {
+        !self.demo
+            && self.state == State::Ready
+            && self
+                .last_read
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(12))
+    }
+    pub(crate) fn reset_confirmation(&mut self) {
+        self.banner_confirm = false;
     }
     pub fn open(&mut self) {
         self.detail = None;
@@ -265,6 +308,9 @@ impl Center {
     }
     fn disable(&mut self, state: State) {
         self.request = None;
+        self.last_read = None;
+        self.banner_confirm = false;
+        self.active_senders = None;
         self.state = state;
         self.next = None;
         self.rows.retain(|row| !row.win());
@@ -311,7 +357,7 @@ impl Center {
                 let _ = tx.send(Reply::Permission(status));
             });
     }
-    fn merge(&mut self, items: Vec<Item>) -> Option<String> {
+    fn merge(&mut self, items: Vec<Item>) -> Option<(u64, String)> {
         self.hidden
             .retain(|k| items.iter().any(|row| &row.key == k));
         let mut previous = std::mem::take(&mut self.rows);
@@ -321,20 +367,27 @@ impl Center {
             if self.hidden.contains(&item.key) || !seen.insert(item.key) {
                 continue;
             }
-            if let Some(old) = previous.iter().find(|r| r.key == item.key) {
+            if let Some(old) = previous
+                .iter()
+                .find(|r| r.key == item.key && r.model == item.model)
+            {
                 item.token = old.token;
                 item.seen = old.seen;
             } else {
                 item.token = self.id();
                 // Older items discovered on first sync must not trigger banners.
                 if self.initial
+                    && item.system_banner_off
                     && banner.is_none()
                     && Local::now().timestamp_millis().abs_diff(item.at) < 15000
                 {
-                    banner = Some(format!(
-                        "{}  ·  {}",
-                        short(&item.source, 40),
-                        tr("Новое уведомление")
+                    banner = Some((
+                        item.token,
+                        format!(
+                            "{}  ·  {}",
+                            short(&item.source, 40),
+                            tr("Новое уведомление")
+                        ),
                     ))
                 }
             }
@@ -359,7 +412,7 @@ impl Center {
         now: Instant,
         enabled: bool,
         open: bool,
-    ) -> (bool, Option<bool>, Option<String>) {
+    ) -> (bool, Option<bool>, Option<(u64, String)>) {
         if self.demo {
             return (false, None, None);
         }
@@ -377,6 +430,7 @@ impl Center {
                     return (true, Some(true), None);
                 }
                 Reply::List(Ok(items)) if enabled => {
+                    self.last_read = Some(now);
                     let before = self.rows.clone();
                     let state = self.state;
                     let banner = self.merge(items);
@@ -399,7 +453,15 @@ impl Center {
             }
         }
         if enabled && self.next.is_none_or(|t| now >= t) {
-            self.next = Some(now + Duration::from_millis(if open { 1800 } else { 3200 }));
+            let replace = self.active_senders.is_some_and(|count| count > 0);
+            let interval = if replace {
+                1050
+            } else if open {
+                1800
+            } else {
+                3200
+            };
+            self.next = Some(now + Duration::from_millis(interval));
             let (tx, rx) = mpsc::channel();
             self.request = Some(rx);
             let _ = std::thread::Builder::new()
@@ -408,7 +470,7 @@ impl Center {
                     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
                         return;
                     }
-                    let rows = fetch();
+                    let rows = fetch(replace);
                     unsafe { RoUninitialize() };
                     let _ = tx.send(Reply::List(rows));
                 });
@@ -437,16 +499,24 @@ impl Center {
                 600,
             );
             ui.center(313., 61., 65., 28., &item.time(), 12.5, GREY, 500);
+            let site = item.website();
+            let limit = if site.is_some() { 354. } else { 404. };
             let mut y = 101.;
             for (text, height, size, color) in [
                 (item.title_label(), 23., 15., WHITE),
                 (&item.detail, 21., 13.5, GREY),
             ] {
-                for line in wrapped(text, 34, ((404. - y) / height) as usize) {
+                for line in wrapped(text, 34, ((limit - y) / height) as usize) {
                     ui.raw_text(16., y, 358., height, &line, size, color, 500);
                     y += height
                 }
                 y += 7.;
+            }
+            if let Some(site) = site {
+                ui.rect(12., 362., 366., 45., 14., 0x18ffffff);
+                ui.raw_button(&site.id, 12., 362., 366., 45., 14., site.url);
+                ui.icon(17., 362., 38., 45., "\u{e8a7}", 15., ui.accent);
+                ui.raw_text(57., 362., 312., 45., site.host, 14., WHITE, 600);
             }
             button(
                 ui,
@@ -546,17 +616,19 @@ impl Center {
             };
             ui.rect(0., y, 390., 79., 17., CARD);
             let id = format!("notice:view:{}", item.token);
-            ui.button(
+            ui.raw_button(
                 &id,
                 0.,
                 y,
                 346.,
                 79.,
                 17.,
-                if item.win() {
-                    "Показать сообщение"
+                if item.win() && !item.model.is_empty() {
+                    pick("Открыть приложение", "Open app", "打开应用")
+                } else if item.win() {
+                    tr("Показать сообщение")
                 } else {
-                    "Открыть в «Лунокрае»"
+                    tr("Открыть в «Лунокрае»")
                 },
             );
             ui.button(
@@ -569,6 +641,18 @@ impl Center {
                 "Убрать только из «Лунокрая»",
             );
             ui.icon(347., y + 5., 37., 34., "\u{e8bb}", 12., GREY);
+            if item.win() {
+                ui.button(
+                    &format!("notice:detail:{}", item.token),
+                    347.,
+                    y + 40.,
+                    37.,
+                    34.,
+                    10.,
+                    "Показать сообщение",
+                );
+                ui.icon(347., y + 40., 37., 34., "\u{e946}", 14., GREY);
+            }
             ui.raw_text(
                 15.,
                 y + 7.,
@@ -580,7 +664,16 @@ impl Center {
                 600,
             );
             ui.center(276., y + 7., 65., 26., &item.time(), 12., GREY, 500);
-            ui.raw_text(15., y + 37., 355., 30., &info, 14.2, WHITE, 500);
+            ui.raw_text(
+                15.,
+                y + 37.,
+                if item.win() { 326. } else { 355. },
+                30.,
+                &info,
+                14.2,
+                WHITE,
+                500,
+            );
         }
         if self.rows.is_empty() {
             button(
@@ -695,19 +788,111 @@ impl Center {
                 !enabled,
             )
         }
-        button(ui, "notice:privacy", 0., 347., 190., "Разрешения", false);
+        let can_enable = cfg.windows_notices && cfg.notice_banners && self.state == State::Ready;
+        let enabled = cfg.exclusive_banners;
+        let label = if self.banner_confirm {
+            pick(
+                "Подтвердить замену баннеров",
+                "Confirm banner replacement",
+                "确认替换横幅",
+            )
+        } else {
+            pick(
+                "Только баннеры Лунокрая",
+                "Only Lunokray banners",
+                "仅显示 Lunokray 横幅",
+            )
+        };
+        let detail = if enabled && self.active_senders.is_some() {
+            format!(
+                "{} · {}",
+                pick("Приложений", "Apps", "应用"),
+                self.active_senders.unwrap_or_default()
+            )
+        } else if !can_enable {
+            pick(
+                "Включите баннеры и доступ к уведомлениям",
+                "Enable banners and notification access",
+                "请启用横幅并允许读取通知",
+            )
+            .to_owned()
+        } else if enabled {
+            pick(
+                "Ожидание подключения…",
+                "Waiting for connection…",
+                "正在等待连接…",
+            )
+            .to_owned()
+        } else {
+            pick(
+                "Скрывать баннеры приложений до выхода",
+                "Hide Windows app banners until exit",
+                "退出前隐藏 Windows 应用横幅",
+            )
+            .to_owned()
+        };
+        ui.rect(0., 345., 390., 74., 17., CARD);
+        if can_enable || enabled {
+            ui.raw_button(
+                "notice:exclusive",
+                0.,
+                345.,
+                390.,
+                74.,
+                17.,
+                pick(
+                    "При выходе настройки Windows восстановятся",
+                    "Windows settings are restored on exit",
+                    "退出时恢复 Windows 设置",
+                ),
+            );
+        }
+        ui.raw_text(
+            15.,
+            352.,
+            310.,
+            26.,
+            label,
+            15.,
+            if self.banner_confirm {
+                ui.accent
+            } else if can_enable || enabled {
+                WHITE
+            } else {
+                GREY
+            },
+            600,
+        );
+        ui.raw_text(15., 379., 315., 26., &detail, 12.4, GREY, 400);
+        ui.rect(
+            335.,
+            372.,
+            38.,
+            20.,
+            10.,
+            if enabled { ui.accent } else { 0xff474857 },
+        );
+        ui.rect(
+            if enabled { 354. } else { 338. },
+            375.,
+            14.,
+            14.,
+            7.,
+            if enabled { INK } else { WHITE },
+        );
+        button(ui, "notice:privacy", 0., 431., 190., "Разрешения", false);
         button(
             ui,
             "notice:settings",
             198.,
-            347.,
+            431.,
             192.,
             "Баннеры Windows",
             false,
         );
         ui.center(
             0.,
-            399.,
+            483.,
             390.,
             25.,
             "Системная история и настройки сохраняются",
@@ -779,11 +964,11 @@ fn wrapped(text: &str, width: usize, lines: usize) -> Vec<String> {
 impl Bar {
     pub fn planner_notice(&mut self, alarm: Alarm, message: String) {
         let source = alarm.source();
-        self.notices.local(alarm, message.clone());
+        let token = self.notices.local(alarm, message.clone());
         if self.page == "notices" {
             self.notices.read_page()
         } else if self.cfg.notice_banners && !self.spaces.muted() && self.visible {
-            self.push_banner(source, &message)
+            self.push_banner(token, source, &message)
         }
         self.dirty(CONTROL)
     }
@@ -794,19 +979,93 @@ impl Bar {
             && self.cfg.windows_notices != enable
         {
             self.cfg.windows_notices = enable;
+            if !enable {
+                self.cfg.exclusive_banners = false;
+            }
             self.settings_changed()
         }
-        if let Some(text) = banner
+        let requested = !self.safe
+            && self.guard.is_some()
+            && self.pause_until.is_none()
+            && self.cfg.windows_notices
             && self.cfg.notice_banners
+            && self.cfg.exclusive_banners
+            && self.notices.ready(now);
+        if !self.safe {
+            lease::request(self.primary_hwnd, requested);
+        }
+        let senders = if requested {
+            lease::count(self.primary_hwnd)
+        } else {
+            None
+        };
+        let changed = changed || self.notices.active_senders != senders;
+        self.notices.active_senders = senders;
+        if let Some((token, text)) = banner
+            && senders.is_some_and(|count| count > 0)
             && !self.spaces.muted()
             && self.visible
             && self.page.is_empty()
             && self.pause_until.is_none()
         {
-            self.push_banner("Windows", &text)
+            self.push_banner(token, "Windows", &text)
         }
         if changed {
             self.dirty(CONTROL)
+        }
+    }
+    pub(crate) fn notice_details(&mut self, token: u64) {
+        if !self.cfg.windows_notices || self.notices.state != State::Ready {
+            return;
+        }
+        let Some(item) = self
+            .notices
+            .rows
+            .iter_mut()
+            .find(|r| r.token == token && r.win())
+        else {
+            return;
+        };
+        item.seen = true;
+        if self.page != "notices" {
+            self.switch("notices");
+        }
+        self.notices.detail = Some(token);
+        self.dirty(CONTROL);
+    }
+
+    pub(crate) fn open_notice(&mut self, token: u64) {
+        let Some(item) = self
+            .notices
+            .rows
+            .iter_mut()
+            .find(|item| item.token == token)
+        else {
+            return;
+        };
+        item.seen = true;
+        let action = item.action;
+        let model = item.model.clone();
+        self.dirty(CONTROL);
+        match action {
+            Some(Alarm::Calendar(day)) => {
+                self.planner.show_day(day);
+                self.switch("calendar")
+            }
+            Some(Alarm::Timer) => self.switch("clock"),
+            None => {
+                if !self.safe
+                    && self.cfg.windows_notices
+                    && self.notices.state == State::Ready
+                    && self.apps.notification_source(&model)
+                {
+                    self.close(false);
+                    return;
+                }
+                // No exact destination was advertised. Show that particular
+                // item, never a different window guessed from its title.
+                self.notice_details(token);
+            }
         }
     }
     pub fn notice_event(&mut self, e: &Event) -> bool {
@@ -827,6 +1086,9 @@ impl Bar {
         if id != "notice:clear" {
             self.notices.confirm = false;
         }
+        if id != "notice:exclusive" {
+            self.notices.banner_confirm = false;
+        }
         match id {
             "notice:manage" | "notice:access" => self.switch("notices_access"),
             "notice:enable" if !self.safe && self.page == "notices_access" => {
@@ -838,12 +1100,34 @@ impl Bar {
             }
             "notice:disable" => {
                 self.cfg.windows_notices = false;
+                self.cfg.exclusive_banners = false;
                 self.notices.disable(State::Off);
                 self.settings_changed();
             }
             "notice:banners" => {
                 self.cfg.notice_banners ^= true;
+                if !self.cfg.notice_banners {
+                    self.cfg.exclusive_banners = false;
+                }
                 self.settings_changed()
+            }
+            "notice:exclusive" if !self.safe && self.page == "notices_access" => {
+                if self.cfg.exclusive_banners {
+                    self.cfg.exclusive_banners = false;
+                    self.notices.reset_confirmation();
+                    self.settings_changed();
+                } else if self.cfg.notice_banners
+                    && self.cfg.windows_notices
+                    && self.notices.ready(Instant::now())
+                {
+                    if self.notices.banner_confirm {
+                        self.cfg.exclusive_banners = true;
+                        self.notices.reset_confirmation();
+                        self.settings_changed();
+                    } else {
+                        self.notices.banner_confirm = true;
+                    }
+                }
             }
             "notice:prev" => self.notices.step(-1),
             "notice:next" => self.notices.step(1),
@@ -863,18 +1147,32 @@ impl Bar {
                     self.notices.dismiss(Some(t))
                 }
             }
-            k if k.starts_with("notice:view:") => {
-                if let Ok(t) = k[12..].parse::<u64>()
-                    && let Some(n) = self.notices.rows.iter().find(|r| r.token == t)
+            k if k.starts_with("notice:detail:") => {
+                if let Ok(t) = k[14..].parse::<u64>() {
+                    self.notice_details(t);
+                }
+            }
+            k if k.starts_with("notice:web:") => {
+                if !self.safe
+                    && self.cfg.windows_notices
+                    && self.page == "notices"
+                    && self.notices.ready(Instant::now())
+                    && let Some(token) = self.notices.detail
+                    && let Some(site) = self
+                        .notices
+                        .rows
+                        .iter()
+                        .find(|r| r.token == token)
+                        .and_then(Item::website)
+                        .filter(|site| site.id == k)
                 {
-                    match n.action {
-                        Some(Alarm::Calendar(day)) => {
-                            self.planner.show_day(day);
-                            self.switch("calendar")
-                        }
-                        Some(Alarm::Timer) => self.switch("clock"),
-                        None => self.notices.detail = Some(t),
-                    }
+                    let url = site.url.to_owned();
+                    self.launch(&url, "");
+                }
+            }
+            k if k.starts_with("notice:view:") => {
+                if let Ok(t) = k[12..].parse::<u64>() {
+                    self.open_notice(t);
                 }
             }
             _ => return false,
@@ -895,9 +1193,41 @@ mod tests {
             source: "Демо".into(),
             title: "Событие".into(),
             detail: "Встреча в пятницу".into(),
+            model: "Example_abcd!App".into(),
+            system_banner_off: true,
             action: None,
             seen: false,
         }
+    }
+    #[test]
+    fn message_preview_has_separate_actions_and_exposes_only_the_current_site() {
+        let mut center = Center::default();
+        let mut item = sample(10);
+        item.detail = "https://example.org/events/10".into();
+        center.merge(vec![item]);
+        let token = center.rows[0].token;
+        let cfg = Config::default();
+        let mut list = Ui::new(390., 478., cfg.color());
+        center.draw(&mut list, &cfg, "notices");
+        for key in ["view", "detail", "hide"] {
+            assert!(
+                list.hits
+                    .iter()
+                    .any(|h| h.id == format!("notice:{key}:{token}"))
+            );
+        }
+        assert!(list.hits.iter().all(|h| !h.id.starts_with("notice:web:")));
+        center.detail = Some(token);
+        let mut view = Ui::new(390., 478., cfg.color());
+        center.draw(&mut view, &cfg, "notices");
+        let link = view
+            .hits
+            .iter()
+            .find(|h| h.id.starts_with("notice:web:"))
+            .unwrap();
+        assert_eq!(link.tip, "https://example.org/events/10");
+        center.merge(vec![]);
+        assert!(center.detail.is_none());
     }
     #[test]
     fn disabled_never_requests_windows_data() {
@@ -916,7 +1246,12 @@ mod tests {
         let old = c.rows[0].token;
         c.open();
         assert_eq!(c.unread(), 0);
-        let note = c.merge(vec![sample(2), sample(1), sample(2)]).unwrap();
+        let (token, note) = c.merge(vec![sample(2), sample(1), sample(2)]).unwrap();
+        assert!(
+            c.rows
+                .iter()
+                .any(|r| r.key == Key::Win(2, 2) && r.token == token)
+        );
         assert!(note.contains("Демо") && !note.contains("Событие") && !note.contains("Встреча"));
         assert_eq!(c.rows.len(), 2);
         assert_eq!(c.unread(), 1);
@@ -929,6 +1264,37 @@ mod tests {
         assert!(c.rows.is_empty());
         c.merge(vec![]);
         assert!(c.hidden.is_empty());
+    }
+    #[test]
+    fn system_banners_are_not_duplicated_and_an_id_cannot_be_reused_by_another_app() {
+        let mut c = Center::default();
+        c.merge(vec![]);
+        let mut first = sample(10);
+        first.system_banner_off = false;
+        assert!(c.merge(vec![first.clone()]).is_none());
+        let previous = c.rows[0].token;
+        first.system_banner_off = true;
+        assert!(c.merge(vec![first.clone()]).is_none());
+        first.model = "Other.App".into();
+        let (current, _) = c.merge(vec![first]).unwrap();
+        assert_ne!(previous, current);
+        assert!(c.rows.iter().all(|r| r.token != previous));
+    }
+    #[test]
+    fn listening_requires_recent_success_and_is_cleared_on_revocation() {
+        let now = Instant::now();
+        let mut c = Center {
+            state: State::Ready,
+            ..Default::default()
+        };
+        assert!(!c.ready(now));
+        c.last_read = Some(now);
+        assert!(c.ready(now));
+        assert!(!c.ready(now + Duration::from_secs(13)));
+        c.disable(State::Denied);
+        assert!(!c.ready(now));
+        assert!(c.last_read.is_none());
+        assert!(!Config::default().exclusive_banners);
     }
     #[test]
     fn disconnect_discards_pending_replies_and_windows_text_only() {

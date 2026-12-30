@@ -4,6 +4,8 @@ pub(crate) mod attention;
 mod buttons;
 mod context;
 mod dock_keys;
+mod file_results;
+mod filesearch;
 mod labels;
 mod native_pins;
 mod pins;
@@ -1109,6 +1111,7 @@ enum Action {
     Context(crate::contextual::Choice),
     Recent,
     Document(String),
+    Found(filesearch::Hit),
     RecentBack,
     Copy(String),
     Folder(&'static str),
@@ -1152,6 +1155,7 @@ impl Entry {
             Action::Launch => self.app.as_ref().map(|a| &a.key).hash(&mut h),
             Action::Open(id) | Action::Folder(id) => id.hash(&mut h),
             Action::Copy(value) => value.hash(&mut h),
+            Action::Found(hit) => (hit.path.as_os_str(), hit.directory).hash(&mut h),
             _ => self.label.hash(&mut h),
         }
         h.finish()
@@ -1160,7 +1164,10 @@ impl Entry {
         match self.action {
             Action::Activate(_) => "Переключиться",
             Action::Copy(_) => "Скопировать результат",
-            Action::Folder(_) => "Открыть папку",
+            Action::Folder(_)
+            | Action::Found(filesearch::Hit {
+                directory: true, ..
+            }) => "Открыть папку",
             _ => "Открыть",
         }
     }
@@ -1293,6 +1300,8 @@ pub struct Apps {
     page: usize,
     selected: usize,
     results: Vec<Entry>,
+    files: filesearch::Search,
+    files_only: bool,
     tasks: Vec<Window>,
     menu: Menu,
     file_commands: context::FileCommands,
@@ -1415,6 +1424,8 @@ impl Apps {
             page: 0,
             selected: 0,
             results: Vec::new(),
+            files: Default::default(),
+            files_only: false,
             tasks: Vec::new(),
             menu: Menu::default(),
             file_commands: context::FileCommands::new(),
@@ -1425,6 +1436,7 @@ impl Apps {
     pub fn set_interactive(&mut self, yes: bool) {
         self.interactive = yes;
         if !yes {
+            self.stop_search();
             self.press_front = None;
             self.minimized = None;
             self.window_fx.cancel();
@@ -1489,6 +1501,10 @@ impl Apps {
                 .and_then(|g| g.windows.iter().find(|w| w.handle == self.front))
         {
             self.window_fx.appeared(w.handle, w.pid);
+        }
+        if self.files.poll() && self.searching() {
+            self.refresh_results();
+            dirty = true;
         }
         dirty |= self.poll_attention();
         dirty || rebuild
@@ -1767,6 +1783,7 @@ impl Apps {
         (n, ready, large)
     }
     pub fn open(&mut self, id: &str) -> Vec<Cmd> {
+        self.stop_search();
         self.panel = id.into();
         self.grid_keys = false;
         self.last_hover.clear();
@@ -2056,6 +2073,10 @@ impl Apps {
             2,
             "настройки settings windows 设置 系统设置",
         );
+        if self.files_only {
+            matches.clear();
+        }
+        self.add_files(&mut matches);
         matches.sort_by_key(|(score, _)| *score);
         matches.into_iter().take(120).map(|(_, e)| e).collect()
     }
@@ -2068,7 +2089,7 @@ impl Apps {
         let placeholder = if windows {
             "Поиск по открытым окнам"
         } else {
-            "Найдите приложение, окно или введите выражение"
+            "Поиск приложений, файлов, папок и окон"
         };
         ui.field(
             QUERY,
@@ -2112,16 +2133,20 @@ impl Apps {
         } else {
             format!("{} · {}", crate::i18n::tr("Приложения"), self.library.len())
         };
-        ui.text(
-            12.0,
-            y,
-            345.0,
-            35.0,
-            &caption,
-            if compact { 12.5 } else { 14.5 },
-            if compact { GREY } else { WHITE },
-            if compact { 400 } else { 600 },
-        );
+        if self.searching() && !self.query.trim().is_empty() {
+            self.draw_filters(ui, y);
+        } else {
+            ui.text(
+                12.0,
+                y,
+                345.0,
+                35.0,
+                &caption,
+                if compact { 12.5 } else { 14.5 },
+                if compact { GREY } else { WHITE },
+                if compact { 400 } else { 600 },
+            );
+        }
         if self.pages() > 1 {
             let x = if windows {
                 546.0
@@ -2277,7 +2302,9 @@ impl Apps {
             self.draw_pin_row(ui);
         }
         if self.total() == 0 {
-            let label = if self.catalog.is_empty() && id == "launcher" {
+            let label = if self.files.busy() && self.searching() {
+                "Поиск файлов на дисках…"
+            } else if self.catalog.is_empty() && id == "launcher" && self.query.is_empty() {
                 "Загружаем приложения…"
             } else if id == "windows" && self.query.is_empty() {
                 "Нет открытых окон"
@@ -2401,6 +2428,10 @@ impl Apps {
             if i == self.selected {
                 ui.rect(0.0, y, 438.0, 38.0, 12.0, CHIP);
             }
+            if let Action::Found(hit) = &entry.action {
+                file_results::draw_row(ui, &id, entry, hit, y);
+                continue;
+            }
             ui.raw_button(
                 &id,
                 0.0,
@@ -2423,6 +2454,10 @@ impl Apps {
             ui.raw_center(315.0, y, 118.0, 38.0, &entry.info, 11.5, DIM, 400);
         }
         if let Some(e) = self.results.get(self.selected) {
+            if let Action::Found(hit) = &e.action {
+                file_results::preview(ui, e, hit, y0, height);
+                return;
+            }
             let x = 449.0;
             let side = if compact { 43.0 } else { 50.0 };
             let cx = x + 121.5;
@@ -2651,6 +2686,35 @@ impl Apps {
         }
         commands
     }
+    // Notification text is untrusted. Only the identity Windows supplied
+    // may match a running window or an entry in the local AppsFolder.
+    pub(crate) fn notification_source(&self, model: &str) -> bool {
+        if !self.interactive || crate::workspaces::Target::application(model).is_none() {
+            return false;
+        }
+        let matches = |id: &str| !id.is_empty() && id.eq_ignore_ascii_case(model);
+        let mut windows = self
+            .windows
+            .iter()
+            .filter(|w| matches(&w.model) && os::valid(w));
+        if let Some(window) = windows.next()
+            && windows.next().is_none()
+        {
+            return os::focus(window, false, false).is_ok();
+        }
+        let mut catalog = self
+            .catalog
+            .iter()
+            .filter(|a| matches(&a.model) && a.can_launch());
+        let Some(app) = catalog.next() else {
+            return false;
+        };
+        if catalog.any(|other| !other.launch.eq_ignore_ascii_case(&app.launch)) {
+            return false;
+        }
+        crate::workspaces::Target::application(&app.model)
+            .is_some_and(|target| crate::system::launch(&target.launch(), ""))
+    }
     fn close_window(&self, w: &Window) -> Vec<Cmd> {
         if !self.interactive {
             return Vec::new();
@@ -2777,6 +2841,11 @@ impl Apps {
     }
 
     fn entry_event(&mut self, entry: Entry, kind: &Kind) -> Vec<Cmd> {
+        if let Action::Found(hit) = &entry.action
+            && *kind == Kind::Right
+        {
+            return self.file_result(hit, true);
+        }
         if *kind == Kind::Right
             && let Action::Activate(w) = &entry.action
         {
@@ -2816,6 +2885,7 @@ impl Apps {
             Action::Recent => entry.app.map(|a| self.recent_for(&a)).unwrap_or_default(),
             Action::RecentBack => self.recent_back(),
             Action::Document(path) => self.open_document(&path),
+            Action::Found(hit) => self.file_result(&hit, false),
             Action::Program(command) => entry
                 .app
                 .map(|a| self.program_command(&a, command))
@@ -2904,6 +2974,12 @@ impl Apps {
     }
     fn change(&mut self, q: &str) -> Vec<Cmd> {
         self.query = q.chars().take(192).collect();
+        if self.interactive && self.searching() {
+            self.files.set(&self.query, true);
+        }
+        if self.query.trim().is_empty() {
+            self.stop_search();
+        }
         self.page = 0;
         self.selected = 0;
         self.grid_keys = false;
@@ -2926,6 +3002,7 @@ impl Apps {
             return vec![Cmd::Close];
         }
         if key == 0x74 {
+            self.rescan_files();
             let _ = self.workers.refresh.send(CatalogRequest::Refresh);
             return vec![Cmd::Refresh];
         }
@@ -2951,6 +3028,16 @@ impl Apps {
             };
         }
         let menu = key == 0x5d || (key == 0x79 && shift);
+        if ctrl
+            && key == 0x0d
+            && self.searching()
+            && let Some(Entry {
+                action: Action::Found(hit),
+                ..
+            }) = self.results.get(self.selected)
+        {
+            return self.file_result(hit, true);
+        }
         let kind = if menu { Kind::Right } else { Kind::Click };
         if key == 0x0d || menu {
             return if self.panel == "windows" {
@@ -3116,10 +3203,29 @@ impl Apps {
         if !matches!(e.kind, Kind::Click) {
             return vec![];
         }
+        if let Some(token) = suffix(id, "a:loc:").or_else(|| suffix(id, "a:file:")) {
+            if let Some(entry) = self
+                .results
+                .iter()
+                .find(|row| row.result_token() == token as u64)
+                && let Action::Found(hit) = &entry.action
+            {
+                return self.file_result(hit, id.starts_with("a:loc:"));
+            }
+            return vec![];
+        }
         match id {
             "a:esc" => vec![Cmd::Close],
             "a:clear" => self.clear(),
+            "a:files" | "a:all" if self.searching() => {
+                self.files_only = id == "a:files";
+                self.selected = 0;
+                self.results.clear();
+                self.refresh_results();
+                vec![Cmd::Refresh]
+            }
             "a:refresh" => {
+                self.rescan_files();
                 let _ = self.workers.refresh.send(CatalogRequest::Refresh);
                 vec![Cmd::Refresh]
             }

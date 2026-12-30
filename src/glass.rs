@@ -2,33 +2,13 @@
 //! All light and colour are local brush operations. Nothing reads underlying
 //! application windows or the user's desktop.
 use super::*;
-use std::cell::RefCell;
-
-struct Fragment {
-    bitmap: ID2D1Bitmap,
-    place: Place,
-    reference: Place,
-    opacity: f32,
-    zoom: f32,
-}
 
 pub(super) struct Glass {
     pub key: (u8, u32),
-    body: ID2D1LinearGradientBrush,
     bevel: ID2D1LinearGradientBrush,
     rim: ID2D1LinearGradientBrush,
-    fragments: RefCell<Vec<Fragment>>,
 }
 
-fn blend(a: u32, b: u32, t: f32) -> D2D1_COLOR_F {
-    let (a, b) = (color(a), color(b));
-    D2D1_COLOR_F {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a,
-    }
-}
 fn stop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
     D2D1_GRADIENT_STOP { position, color }
 }
@@ -51,7 +31,7 @@ fn gradient(
 }
 
 /// Work in normalized coordinates. A long capsule and a square flyout show
-/// the same highlight at their upper left and the same blue glint below.
+/// the same highlight at their upper left and a dimmer reflection below.
 fn place(brush: &ID2D1LinearGradientBrush, r: Rect, horizontal: f32, opacity: f32) {
     let x = horizontal / r.w;
     let y = (1. - horizontal) / r.h;
@@ -71,53 +51,40 @@ fn inset(r: Rect, rad: f32, d: f32) -> D2D1_ROUNDED_RECT {
 
 impl Glass {
     pub fn new(rt: &ID2D1RenderTarget, amount: u8, accent: u32) -> Result<Self> {
-        // Reuse the same three brushes for every capsule and every frame.
-        // The tint mostly lives on the bevel, away from text and icons.
-        let body = gradient(
-            rt,
-            &[
-                stop(0., blend(0xff30384b, accent, 0.12)),
-                stop(0.13, blend(0xff181f31, accent, 0.055)),
-                stop(0.52, blend(0xff0d1221, accent, 0.025)),
-                stop(0.85, blend(0xff111523, accent, 0.035)),
-                stop(1., blend(0xff222e41, accent, 0.08)),
-            ],
-        )?;
+        // Keep reflections neutral. Each section supplies the colour of the
+        // material itself, including its exact user-selected transparency.
         let bevel = gradient(
             rt,
             &[
                 stop(0., color(0x36ffffff)),
-                stop(0.20, blend(0x15c4eaff, accent, 0.36)),
+                stop(0.20, color(0x15ffffff)),
                 stop(0.43, color(0x05ffffff)),
-                stop(0.67, color(0x21040a1f)),
-                stop(0.83, blend(0x14afe2ff, accent, 0.42)),
-                stop(1., color(0x36e7faff)),
+                stop(0.67, color(0x21090909)),
+                stop(0.83, color(0x14ffffff)),
+                stop(1., color(0x36ffffff)),
             ],
         )?;
         let rim = gradient(
             rt,
             &[
-                stop(0., color(0x89b0e9ff)),
+                stop(0., color(0x89ffffff)),
                 stop(0.07, color(0xdcffffff)),
-                stop(0.23, blend(0x68cdf6ff, accent, 0.22)),
-                stop(0.44, blend(0x39e5ebff, accent, 0.32)),
-                stop(0.55, color(0x31c3d6ff)),
-                stop(0.73, blend(0x55c6e5ff, accent, 0.46)),
-                stop(0.91, color(0xacd4f6ff)),
+                stop(0.23, color(0x68ffffff)),
+                stop(0.44, color(0x39ffffff)),
+                stop(0.55, color(0x31ffffff)),
+                stop(0.73, color(0x55ffffff)),
+                stop(0.91, color(0xacffffff)),
                 stop(1., color(0x65ffffff)),
             ],
         )?;
         Ok(Self {
             key: (amount, accent),
-            body,
             bevel,
             rim,
-            fragments: RefCell::new(Vec::with_capacity(8)),
         })
     }
 
-    pub fn draw(&self, rt: &ID2D1RenderTarget, p: Place, c: u32, dpi: f32) {
-        let r = p.rect();
+    pub fn depth(&self, h: f32, c: u32) -> f32 {
         let delta = match self.key.0 {
             1 => 0.61,
             2 => 0.71,
@@ -128,86 +95,28 @@ impl Glass {
         let deep = if matches!(c, 0xff121217 | 0xff24242b | 0xff141419) {
             1.
         } else {
-            ((r.h - 44.) / 95.).clamp(0., 1.)
+            ((h - 44.) / 95.).clamp(0., 1.)
         };
-        let dark = delta + (0.95 - delta) * deep * 0.44;
-        let over = c == 0xff0f0f15;
-        let edge = if over { 1. } else { 0.83 };
-        let alpha = p.alpha.clamp(0., 1.);
+        delta + (0.95 - delta) * deep * 0.44
+    }
+    pub fn edges(&self, rt: &ID2D1RenderTarget, p: Place, dpi: f32, edge: f32, hover: bool) {
+        let r = p.rect();
+        let strength = match self.key.0 {
+            1 => 0.72,
+            2 => 0.91,
+            _ => 1.,
+        };
+        let edge = edge * strength * if hover { 1. } else { 0.85 };
         let rim = ((0.8 * dpi).round().max(1.) / dpi).min(r.w.min(r.h) * 0.22);
         let bevel = 3.5_f32.min(r.w.min(r.h) * 0.35);
-        place(&self.body, r, 0.08, alpha * dark);
-        place(&self.bevel, r, 0.38, alpha * edge);
-        place(&self.rim, r, 0.60, alpha * edge);
+        if edge <= 0. {
+            return;
+        }
+        place(&self.bevel, r, 0.38, edge);
+        place(&self.rim, r, 0.60, edge);
         unsafe {
-            rt.FillRoundedRectangle(&rounded(r, p.r), &self.body);
             rt.DrawRoundedRectangle(&inset(r, p.r, bevel * 0.5), &self.bevel, bevel, None);
             rt.DrawRoundedRectangle(&inset(r, p.r, rim * 0.5), &self.rim, rim, None);
-        }
-    }
-
-    pub fn begin(&self) {
-        self.fragments.borrow_mut().clear();
-    }
-    pub fn remember(&self, bmp: &ID2D1Bitmap, p: Place, reference: Place, opacity: f32, zoom: f32) {
-        self.fragments.borrow_mut().push(Fragment {
-            bitmap: bmp.clone(),
-            place: p,
-            reference,
-            opacity,
-            zoom,
-        });
-    }
-    /// During an interrupted morph, freeze just the two moving content
-    /// layers. Reusing the final DIB here would bake in the tinted background
-    /// and make a fast second click paint the glass twice.
-    pub fn freeze(&self, rt: &ID2D1RenderTarget, p: Place, dpi: f32) -> Option<ID2D1Bitmap> {
-        let items = self.fragments.borrow();
-        let matches = || items.iter().filter(|f| f.place == p);
-        let mut current = matches();
-        let first = current.next()?;
-        if current.next().is_none()
-            && first.reference == p
-            && first.opacity == 1.
-            && first.zoom == 1.
-        {
-            return Some(first.bitmap.clone());
-        }
-        let dimensions = D2D_SIZE_F {
-            width: p.w,
-            height: p.h,
-        };
-        let pixels = D2D_SIZE_U {
-            width: (p.w * dpi).round() as u32,
-            height: (p.h * dpi).round() as u32,
-        };
-        if pixels.width == 0 || pixels.height == 0 {
-            return None;
-        }
-        let local = Place {
-            x: 0.,
-            bottom: p.h,
-            r: 0.,
-            alpha: 1.,
-            ..p
-        };
-        unsafe {
-            let frame = rt
-                .CreateCompatibleRenderTarget(
-                    Some(&dimensions),
-                    Some(&pixels),
-                    Some(&format()),
-                    D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
-                )
-                .ok()?;
-            frame.BeginDraw();
-            frame.Clear(None);
-            let result = matches().try_for_each(|f| {
-                paint_reveal(&frame, &f.bitmap, local, f.reference, f.opacity, f.zoom)
-            });
-            frame.EndDraw(None, None).ok()?;
-            result.ok()?;
-            frame.GetBitmap().ok()
         }
     }
 }
@@ -226,10 +135,10 @@ pub fn panel(
         return false;
     }
     unsafe {
-        ink.SetColor(&color(0x16e9f1ff));
+        ink.SetColor(&color(0x16ffffff));
         rt.FillRoundedRectangle(&rounded(r, rad), ink);
         let width = (1. / grid.y).clamp(0.55, 1.);
-        ink.SetColor(&color(0x1af1f5ff));
+        ink.SetColor(&color(0x1affffff));
         rt.DrawRoundedRectangle(&inset(r, rad, width * 0.5), ink, width, None);
     }
     true
@@ -238,10 +147,10 @@ pub fn panel(
 pub fn background(ui: &Ui, r: Rect, pad: f32, c: u32) -> u32 {
     // Full-bleed media colour layers would otherwise occlude the whole
     // material. Opaque imagery and media controls keep their own alpha.
-    if pad > 0. && r.x <= -pad && r.y <= -pad && r.w >= ui.width + 2. * pad {
+    if c >> 24 == 255 && pad > 0. && r.x <= -pad && r.y <= -pad && r.w >= ui.width + 2. * pad {
         (c & 0xffffff) | ((c >> 24).min(74) << 24)
     } else if c == 0xff39393f || matches!(c, 0xff393941 | 0xff474857) && r.h <= 22. {
-        0x36edf3ff
+        0x36ffffff
     } else if c == 0xff0c0c10 && r.w >= 24. && r.h >= 24. {
         0x320a0b12
     } else {
@@ -254,6 +163,7 @@ pub fn label(c: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel_color::Paint as PanelPaint;
     const TINT: u32 = 0xffb397f9;
     fn renderer(dpi: f32) -> Renderer {
         Renderer::new((224. * dpi) as i32, (160. * dpi) as i32, 0, 0, dpi).unwrap()
@@ -278,6 +188,121 @@ mod tests {
         r.begin();
         r.backdrop(p, c);
         r.finish().unwrap();
+    }
+    fn custom(r: &Renderer, p: Place, transparency: u8, islands: bool, hover: bool) {
+        r.begin();
+        r.bar_backdrop(
+            p,
+            hover,
+            islands,
+            Some(PanelPaint {
+                rgb: 0x84b0de,
+                transparency,
+            }),
+        );
+        r.finish().unwrap();
+    }
+
+    #[test]
+    fn tint_preserves_colour_and_the_last_clickable_alpha_step() {
+        for dpi in [1., 1.25, 3.] {
+            let mut r = renderer(dpi);
+            for level in 0..=3 {
+                r.set_glass(level, TINT);
+                for (h, islands, hover) in
+                    [(44., false, true), (66., true, false), (68., true, true)]
+                {
+                    for transparency in [0, 37, 50, 99, 100] {
+                        custom(&r, capsule(h), transparency, islands, hover);
+                        let [b, g, red, a] = px(&r, 112., 122.);
+                        let expected = 255. * f32::from(100 - transparency) / 100.;
+                        assert!((f32::from(a) - expected.max(1.)).abs() <= 1.);
+                        assert_ne!(a, 0);
+                        for (channel, rgb) in [(b, 222.), (g, 176.), (red, 132.)] {
+                            assert!((f32::from(channel) - rgb * f32::from(a) / 255.).abs() <= 1.5);
+                        }
+                        assert_eq!(px(&r, 4., 122.), [0; 4]);
+                        if transparency == 100 {
+                            assert_eq!(a, 1);
+                            assert!(
+                                r.surface
+                                    .pixels()
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .all(|c| c[3] <= 1)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_clear_strip_keeps_its_icons_clickable_on_the_first_reversal() {
+        let mut r = renderer(1.5);
+        let p = capsule(44.);
+        let tint = Some(PanelPaint {
+            rgb: 0x84b0de,
+            transparency: 100,
+        });
+        for level in [0, 3] {
+            r.set_glass(level, TINT);
+            let mut ui = Ui::new(p.w, p.h, TINT);
+            ui.rect(28., 8., 28., 28., 6., TINT);
+            ui.hit("button", 20., 4., 44., 36., "");
+            let icon = r.texture(ui, 0., &mut Editor::default()).unwrap();
+            r.begin();
+            r.bar_backdrop(p, false, true, tint);
+            r.composite(&icon.bmp, p, 1.).unwrap();
+            r.finish().unwrap();
+            // A second action can arrive before the first animated frame,
+            // while the row is still shifted down by auto-hide.
+            let snapshot = r
+                .freeze(Place {
+                    bottom: p.bottom - 12.,
+                    ..p
+                })
+                .unwrap();
+            r.begin();
+            r.bar_backdrop(p, false, true, tint);
+            r.reveal(&snapshot, p, p, 1., 1.).unwrap();
+            r.finish().unwrap();
+            assert_eq!(px(&r, 54., 122.), [249, 151, 179, 255]);
+            assert_eq!(px(&r, 36., 122.)[3], 1);
+            assert_eq!(icon.hit(p, 36., 122.).unwrap().0, "button");
+        }
+    }
+
+    #[test]
+    fn expanding_a_painted_strip_never_replaces_the_colour_or_opacity() {
+        let mut r = renderer(1.25);
+        for level in [0, 1, 3] {
+            r.set_glass(level, TINT);
+            for transparency in [0, 60, 100] {
+                let strip = (f32::from(100 - transparency) / 100.).max(1. / 255.);
+                for alpha in [0.63, 1.] {
+                    for step in 0..=12 {
+                        let p = Place {
+                            alpha,
+                            ..capsule(68. + step as f32 * 6.)
+                        };
+                        custom(&r, p, transparency, true, false);
+                        let expected = (alpha * 255. * strip).max(1.);
+                        let actual = f32::from(px(&r, 112., 122.)[3]);
+                        assert!(
+                            (actual - expected).abs() <= 2.,
+                            "level {level}, h {}, alpha {actual} vs {expected}",
+                            p.h
+                        );
+                    }
+                }
+            }
+            let p = capsule(140.);
+            custom(&r, p, 100, true, false);
+            assert_eq!(px(&r, 112., 122.)[3], 1);
+        }
     }
     #[test]
     fn switchable_levels_retained_pixels_and_clear_edges() {
@@ -347,40 +372,58 @@ mod tests {
     #[test]
     fn interruptions_do_not_accumulate_another_layer_of_glass() {
         for dpi in [1., 1.25, 1.5, 2., 3.] {
-            let mut r = renderer(dpi);
-            r.set_glass(2, TINT);
-            let p = capsule(80.);
-            let mut texture = |h: f32, x: f32| {
-                let mut ui = Ui::new(p.w, h, TINT);
-                ui.rect(x, h - 32., 16., 16., 4., WHITE);
-                r.texture(ui, 0., &mut Editor::default()).unwrap()
-            };
-            let old = texture(44., 20.);
-            let new = texture(120., 140.);
-            r.begin();
-            r.backdrop(p, INK);
-            r.reveal(&old.bmp, p, capsule(44.), 0.55, 0.985).unwrap();
-            r.reveal(&new.bmp, p, capsule(120.), 0.39, 0.98).unwrap();
-            r.finish().unwrap();
-            let before = r.surface.pixels().to_vec();
-            let empty = px(&r, 112., 108.);
-            let visible = px(&r, 40., 115.);
-            assert_ne!(visible, empty);
-            for _ in 0..4 {
-                let snapshot = r.freeze(p).unwrap();
-                r.begin();
-                r.backdrop(p, INK);
-                r.reveal(&snapshot, p, p, 1., 1.).unwrap();
-                r.finish().unwrap();
-                assert_eq!(px(&r, 112., 108.), empty);
-                let worst = before
-                    .iter()
-                    .zip(r.surface.pixels())
-                    .map(|(&a, &b)| a.abs_diff(b))
-                    .max()
-                    .unwrap();
-                assert!(worst <= 3, "DPI {dpi}, drift {worst}");
+            interruption(dpi, 2, None);
+        }
+    }
+    #[test]
+    fn interruptions_preserve_translucent_content_with_and_without_glass() {
+        for dpi in [1., 1.25, 3.] {
+            for level in [0, 2] {
+                interruption(
+                    dpi,
+                    level,
+                    Some(PanelPaint {
+                        rgb: 0x84b0de,
+                        transparency: 72,
+                    }),
+                );
             }
+        }
+    }
+    fn interruption(dpi: f32, level: u8, tint: Option<PanelPaint>) {
+        let mut r = renderer(dpi);
+        r.set_glass(level, TINT);
+        let p = capsule(80.);
+        let mut texture = |h: f32, x: f32| {
+            let mut ui = Ui::new(p.w, h, TINT);
+            ui.rect(x, h - 32., 16., 16., 4., WHITE);
+            r.texture(ui, 0., &mut Editor::default()).unwrap()
+        };
+        let old = texture(44., 20.);
+        let new = texture(120., 140.);
+        r.begin();
+        r.bar_backdrop(p, false, false, tint);
+        r.reveal(&old.bmp, p, capsule(44.), 0.55, 0.985).unwrap();
+        r.reveal(&new.bmp, p, capsule(120.), 0.39, 0.98).unwrap();
+        r.finish().unwrap();
+        let before = r.surface.pixels().to_vec();
+        let empty = px(&r, 112., 108.);
+        let visible = px(&r, 40., 115.);
+        assert_ne!(visible, empty);
+        for _ in 0..4 {
+            let snapshot = r.freeze(p).unwrap();
+            r.begin();
+            r.bar_backdrop(p, false, false, tint);
+            r.reveal(&snapshot, p, p, 1., 1.).unwrap();
+            r.finish().unwrap();
+            assert_eq!(px(&r, 112., 108.), empty);
+            let worst = before
+                .iter()
+                .zip(r.surface.pixels())
+                .map(|(&a, &b)| a.abs_diff(b))
+                .max()
+                .unwrap();
+            assert!(worst <= 3, "DPI {dpi}, drift {worst}");
         }
     }
 }

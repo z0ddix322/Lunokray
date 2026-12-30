@@ -22,6 +22,8 @@ use windows::{
     core::{BOOL, PCWSTR, PWSTR, w},
 };
 
+pub(crate) mod work_area;
+
 pub const CLASS: PCWSTR = w!("Orbita.Rust.Desktop.2");
 pub const SECONDARY: PCWSTR = w!("Orbita.Rust.Screen.2");
 const MAIN_TRAY: PCWSTR = w!("Shell_TrayWnd");
@@ -42,6 +44,9 @@ pub const TRAY_MENU: usize = 8;
 pub const OUTPUTS: usize = 9;
 pub const GALLERY: usize = 10;
 pub const SIZES: usize = 11;
+pub const COLORS: usize = 12;
+pub const POINTERS: usize = 13;
+pub const RETRY_POINTERS: usize = 14;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Screen {
@@ -476,21 +481,32 @@ pub fn guard_main(owner: u32, window: usize) {
             return;
         }
         let mut cursors = crate::pointers::scheme::Session::default();
+        let mut work_areas = work_area::Session::default();
+        let mut banners = crate::notices::lease::Guard::default();
         while WaitForSingleObject(parent, 0) == WAIT_TIMEOUT {
             let pulse = GetPropW(hwnd, PULSE).0 as u64;
             if pulse == 0 || GetTickCount64().saturating_sub(pulse) > 7200 || pid(hwnd) != owner {
                 break;
             }
-            cursors.poll(hwnd);
-            if GetPropW(hwnd, PAUSE).is_invalid() {
-                hide(owner)
+            let paused = !GetPropW(hwnd, PAUSE).is_invalid();
+            banners.poll(hwnd, paused);
+            if !paused {
+                hide(owner);
+                work_areas.poll(owner, false);
             } else {
+                work_areas.poll(owner, true);
                 restore(owner)
             }
+            cursors.poll(hwnd);
             if WaitForSingleObject(parent, 180) != WAIT_TIMEOUT {
                 break;
             }
         }
+        if pid(hwnd) == owner {
+            banners.poll(hwnd, true);
+        }
+        drop(work_areas);
+        cursors.finish(hwnd, owner);
         drop(cursors);
         restore(owner);
         let _ = CloseHandle(parent);
@@ -559,7 +575,7 @@ pub fn existing(request: usize) -> bool {
         let Ok(h) = FindWindowW(CLASS, None) else {
             return false;
         };
-        if matches!(request, LOOK | LAUNCH | GALLERY | SIZES) {
+        if matches!(request, LOOK | LAUNCH | GALLERY | SIZES | COLORS | POINTERS) {
             let _ = AllowSetForegroundWindow(pid(h));
         }
         let _ = PostMessageW(Some(h), REQUEST, WPARAM(request), LPARAM(0));

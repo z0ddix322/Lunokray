@@ -13,14 +13,18 @@ pub struct Config {
     pub desktop_menu: bool,
     pub custom_pointers: bool,
     pub system_pointers: bool,
+    pub pointer_style: crate::pointers::Design,
+    pub overlay_windows: bool,
     pub taskbar: crate::taskbar::Options,
     pub order: [String; 4],
     pub accent: usize,
     pub motion: bool,
     pub calm: bool,
+    pub spring: bool,
     pub themes: crate::themes::Selection,
     pub windows_notices: bool,
     pub notice_banners: bool,
+    pub exclusive_banners: bool,
     pub music: bool,
     pub start_key: bool,
     pub seconds: bool,
@@ -37,6 +41,7 @@ pub struct Config {
     pub wallpaper_choice: Option<usize>,
     pub auto_hide: bool,
     pub sizes: crate::sizing::Sizes,
+    pub panel_colors: crate::panel_color::Palette,
     #[serde(skip_serializing)]
     pub compact: bool,
     pub flat: bool,
@@ -52,14 +57,18 @@ impl Default for Config {
             desktop_menu: false,
             custom_pointers: true,
             system_pointers: false,
+            pointer_style: Default::default(),
+            overlay_windows: false,
             taskbar: Default::default(),
             order: IDS.map(String::from),
             accent: 0,
             motion: true,
             calm: false,
+            spring: false,
             themes: Default::default(),
             windows_notices: false,
             notice_banners: true,
+            exclusive_banners: false,
             music: true,
             start_key: true,
             seconds: false,
@@ -76,6 +85,7 @@ impl Default for Config {
             wallpaper_choice: None,
             auto_hide: false,
             sizes: Default::default(),
+            panel_colors: Default::default(),
             compact: false,
             flat: false,
             bottom: 4.,
@@ -98,9 +108,14 @@ impl Config {
         if cfg.accent >= COLORS.len() {
             cfg.accent = 0;
         }
+        if cfg.calm {
+            cfg.spring = false;
+        }
         cfg.themes.validate();
         cfg.bottom = cfg.bottom.clamp(0., crate::sizing::MAX_BOTTOM as f32);
         cfg.sizes.validate();
+        cfg.pointer_style.validate();
+        cfg.panel_colors.validate();
         if cfg.compact {
             // Migrate the pre-2.9 density switch once, without scaling twice.
             if cfg.sizes == crate::sizing::Sizes::default() {
@@ -125,6 +140,9 @@ impl Config {
     }
     pub fn sequence(&self) -> [usize; 4] {
         std::array::from_fn(|i| IDS.iter().position(|s| *s == self.order[i]).unwrap_or(i))
+    }
+    pub(crate) fn spring_enabled(&self) -> bool {
+        self.motion && self.spring && !self.calm
     }
     pub fn material(&self) -> u8 {
         if self.glass {

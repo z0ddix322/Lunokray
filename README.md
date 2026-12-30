@@ -9,30 +9,42 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.9.0">Version 2.9.0</a> ·
+  <a href="https://github.com/z0ddix322/Lunokray/releases/tag/v2.10.7">What’s new in 2.10.7</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/windows-11.md">Windows 11 features</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
   <a href="docs/build.md">Build from source</a>
 </p>
 
-**Lunokray** is a free taskbar for Windows 11, written in Rust. Keep your apps, music, sound output and calendar in one row. Drag the sections into your preferred order, give each menu its own style and use the same controls on every display.
+**Lunokray** is a free Windows 11 taskbar built in Rust. Press **Win** to find a file, hover over an app to preview its windows, or switch audio devices without leaving the bar. Arrange the Dock, player, system tray and clock in any order. Each display uses its own scale.
+
+[Local file search](#find-a-file-by-name) · [Custom glass colors](#make-the-bar-yours) · [Window sizing](#work-across-displays) · [Notification controls](#music-video-and-notifications)
 
 <p align="center">
   <a href="https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4"><img src="docs/media/demo.gif" width="100%" alt="Lunokray in motion, from rearranging apps and previewing windows to changing the Quick settings layout"></a>
 </p>
 
-The [full video](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4) also shows the desktop menu, workspaces, the calendar and the player. These examples use Lunokray’s renderer with sample apps and media.
+The [50-second demo](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-demo.mp4) shows the launcher, desktop menus, workspaces, calendar and player with sample apps and media.
 
-## Try it on your desktop
+## Get started
 
-1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a permanent folder and run **Lunokray.exe** as your regular Windows user.
-2. Press **Win** for the launcher or **Ctrl + Alt + ,** for **Look and behavior**. The app follows the Windows display language. Choose English, Russian or Simplified Chinese under **Language and interface**. Other system languages default to English.
-3. Click the network icon for Quick settings. Try the speaker or headphones to change audio output. Turn on **Start at sign-in** when you are ready.
+1. Download the [Windows 11 x64 ZIP](https://github.com/z0ddix322/Lunokray/releases/latest/download/Lunokray-x64.zip), extract it to a folder you want to keep and run **Lunokray.exe** under your regular Windows account.
+2. Press **Win** to open the launcher. Try a file name or an app. Click the network icon for Quick settings or the speaker to switch audio devices.
+3. Press **Ctrl + Alt + ,** to open **Look and behavior**. Enable **Start at sign-in** if you want Lunokray to launch with Windows. **Language and interface** lets you override the system language. English, Russian and Simplified Chinese are available, with English as the fallback.
 
-**Press Ctrl + Alt + F12 to quit and restore the Windows taskbar.** For a quick look at the original taskbar, press **Ctrl + Alt + F10**. It returns to Lunokray after 16 seconds or when you repeat the shortcut.
+> **Return to Windows** · Press **Ctrl + Alt + F12** to quit and restore the Windows taskbar. **Ctrl + Alt + F10** shows it for 16 seconds. Press the same shortcut again to switch back early.
 
-The executable is unsigned. [SHA-256 checksums](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt) accompany the release. To upgrade, quit Lunokray and replace the program files. Your settings, pins, workspaces and reminders live separately in `%LOCALAPPDATA%\Lunokray`.
+**Updating?** Quit Lunokray and replace the old program files. Settings, pins, workspaces and reminders stay in `%LOCALAPPDATA%\Lunokray`. The executable is unsigned. You can compare your download with the [SHA-256 checksums](https://github.com/z0ddix322/Lunokray/releases/latest/download/SHA256SUMS.txt).
+
+## Find a file by name
+
+Press **Win**, type `Luna`, `budget march` or `*.pdf`, then choose **Files**. Each result shows its parent folder so you can tell two copies of the same file apart.
+
+<p align="center"><img src="docs/media/file-search.png" width="736" alt="Two files named Luna.pdf appear under different folder paths, with buttons to open the file or reveal it in Explorer"></p>
+
+Use the arrow keys to select a result. **Enter** opens it. **Ctrl + Enter** or a right-click reveals it in File Explorer. **F5** refreshes the list.
+
+Search runs in the background across your folders and accessible fixed local drives. It reads names and file attributes, skips system and temporary folders, and stops when you close search. [See the full list of exclusions](docs/guide.md#find-files-and-folders).
 
 ## Keep track of every window
 
@@ -51,26 +63,40 @@ Unassigned workspace numbers keep their app menus. Lunokray also imports support
 
 <img src="docs/media/settings.png" width="100%" alt="The style gallery, Quick settings with vertical sliders, and the media player">
 
-**To get the blue and purple tiles above**, press **Ctrl + Alt + ,** and click **Panel styles** just above the color swatches. Choose **Settings**, then the third dot, **Arctic**. Click the preview to open Quick settings. [See the three steps in pictures](docs/guide.md#styles-and-pointers).
+To get the blue and purple tiles shown above, open **Look and behavior → Panel styles → Settings** and choose **Arctic**. Click the preview to open Quick settings. Choose a different style for each panel or use **Apply to all**. [Follow the illustrated guide](docs/guide.md#styles-and-pointers).
 
-- **Panel styles** offers seven designs. Choose a panel at the top and browse with the arrows or wheel. Each panel keeps its own choice. **Apply to all** gives every panel the same style.
-- **[Size and spacing](docs/guide.md#size-and-spacing)** lets you resize the bar, app icons and menus separately. Adjust the gaps and bottom margin while watching the bar. Right-click a divider inside the bar to jump straight to either appearance page.
-- **Compact islands** puts network, volume, audio output and power together. Battery information depends on the device. Open Quick settings for the tray, keyboard layout, workspaces and notifications.
-- **Glass and wallpaper** includes an aurora, a snowy cabin and support for local pictures and videos. Add snowfall to your own background or pause it.
-- **Games and video** can cover the bar on their display, including borderless windows that fill the monitor. Other displays keep their own bar. Auto-hide at the bottom edge is optional.
-- **Media** follows Windows playback sessions. Use the player for local files, seek controls, lyrics and Picture in Picture. Browser PiP and episode navigation depend on the controls the browser and site expose. See the [video guide](docs/guide.md#browser-video-and-picture-in-picture).
+| Control | What you can change |
+| --- | --- |
+| [Color and transparency](docs/guide.md#color-and-transparency) | Pick a color or paste a hex code for the whole bar or just one section. Glass keeps your custom tint and transparency when you open a menu. |
+| [Size and spacing](docs/guide.md#size-and-spacing) | Adjust the bar, app icons, menus, gaps and bottom margin independently. Right-click a Dock divider to open the controls. |
+| Animations | Choose Dynamic, Gentle or Spring, or switch motion off. |
+| Compact islands | Keep the network and speaker together. Battery status appears on laptops and tablets. Quick settings opens the tray, keyboard layout, workspaces and notifications. |
+| [Glass and wallpaper](docs/guide.md#glass-and-live-wallpaper) | Choose an aurora or a snowy cabin, use a local photo or video, or add falling snow to your own background. |
 
-## A desktop menu and 17 pointers
+[Watch the 11-second color walkthrough](https://github.com/z0ddix322/Lunokray/releases/download/v2.10.7/Lunokray-colors-en.mp4) to see how to tint the whole bar and give the tray its own color.
+
+## Work across displays
+
+Maximized windows normally stop above the bar. Resize it and the available space changes with it. Turn on **Overlay windows** to let maximized windows reach the bottom edge behind the bar.
+
+A full-screen game or video hides the bar on that display, including games running in a borderless window that fills the screen. Your other displays stay available. [Choose which displays use Lunokray and when the bar hides](docs/guide.md#multiple-displays-games-and-full-screen-video).
+
+## Music, video and notifications
+
+- **Playback** follows Windows media sessions. Control tracks, seek, view lyrics or open a local video in Picture in Picture. Browser video and episode controls depend on what the browser and site expose. [Video guide](docs/guide.md#browser-video-and-picture-in-picture)
+- **Notifications → Sources** lets you opt into **Only Lunokray banners** for supported apps after granting notification access. Windows handles other sources and system alerts. Click a banner to open the app when Windows makes it available. [Notification behavior and limits](docs/guide.md#calendar-reminders-and-notifications)
+
+## Desktop menus and pointers
 
 <p align="center">
   <img src="docs/media/context.gif" width="100%" alt="The desktop context menu opening View and New submenus, followed by a file menu with Cut, Copy and Rename">
 </p>
 
-Enable **Desktop context menu** in **Language and interface** for the desktop background and supported desktop items. Hold **Shift** before you right-click or start a right-button drag to use Windows. File Explorer windows and unsupported selections keep their Windows menus.
+Enable **Desktop and file menus** under **Language and interface** to use Lunokray for files, shortcuts, folders and blank space on the desktop and in File Explorer. These menus follow the Dock’s color, transparency and Glass settings. Hold **Shift** before right-clicking or starting a right-button drag to use Windows. The original menu remains available for shell extensions and unsupported items.
 
 <img src="docs/media/pointers.png" width="100%" alt="Seventeen original Lunokray pointers, including text, link, busy and resize shapes">
 
-Hover over the pointer samples in settings to try them inside Lunokray. Applying the supported shapes across Windows is a separate option that asks for confirmation. Turn it off or quit to restore your previous pointers.
+In **Look and behavior → Pointers**, preview four palettes and choose a size from 75% to 200%. **All Windows** applies 13 shared pointer shapes after confirmation. The bar, menus and player include 17 shapes. Turn off the option or quit to restore your previous scheme.
 
 ## Useful shortcuts
 
@@ -86,7 +112,7 @@ Hover over the pointer samples in settings to try them inside Lunokray. Applying
 
 ## Support Lunokray
 
-If you use Lunokray, you can [make a one-time donation on Boosty](https://boosty.to/z0ddix/donate). You choose the amount. The app is free to download.
+Lunokray is free to download. If it makes your desktop easier to use, you can [support development with a one-time donation on Boosty](https://boosty.to/z0ddix/donate). You choose the amount.
 
 [Author on Boosty](https://boosty.to/z0ddix) · [Report an issue](https://github.com/z0ddix322/Lunokray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 

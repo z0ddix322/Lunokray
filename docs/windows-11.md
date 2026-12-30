@@ -1,4 +1,4 @@
-# Windows 11 taskbar behavior in Lunokray 2.9.0
+# Windows 11 taskbar behavior in Lunokray 2.10.7
 
 [Project](../README.md) · [User guide](guide.md) · [Build and test](build.md) · [Privacy](privacy.md)
 
@@ -10,7 +10,7 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | --- | --- |
 | Open Start | Press **Win** or click the four-tile button. The Lunokray launcher includes search, a window list and settings. Turn off **Win opens the launcher** to give the key back to Windows. |
 | Open the power-user menu | Right-click Start for system tools. Windows handles **Win + X** and can offer a different set of commands. |
-| Search | The search button can open local app, window and tool search or Windows Search. Use Windows Search for indexed files and web results. You can also hide the button. |
+| Search | Search for local files and folders by name from the launcher or local search button. **Files** narrows the results. **Ctrl + Enter** selects the item in File Explorer. You can also choose Windows Search for indexed content or web results. |
 | Manage virtual desktops | In **Look and behavior → Taskbar**, choose the Windows **Task View** button, the local **All windows** list or no button. **Win + Tab** still belongs to Windows. |
 | Open Widgets | Enable the Widgets button to open the Windows board where available. The button has no persistent weather summary. |
 | Pin from File Explorer | Lunokray checks Windows pins in the background. It imports ordinary shortcuts and supported Microsoft Store entries. Detection depends on the Explorer version and the pin format. |
@@ -35,7 +35,8 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | Show separate buttons | **Combine windows** offers **Always**, **When full** and **Never**. Separate buttons belonging to the same app move together when you reorder them. |
 | Notice app activity | Windows attention requests can highlight icons. Some mail and chat apps expose unread counts in their titles. Arbitrary overlay icons, thumbnail controls and progress bars from third-party apps are outside this support. |
 | Right-click empty space | Right-click a divider or unused space inside the bar to reach Task Manager, Windows taskbar settings, Lunokray settings, **Panel styles** and **Size and spacing**. Gaps between sections pass through to the desktop. |
-| Right-click the desktop | Turn on **Desktop context menu** in **Language and interface** for the background and supported desktop items. Hold **Shift** before pressing the right button for Windows menus and right-button drags. Unsupported selections and File Explorer windows keep the Windows menu. |
+| Right-click a file, folder or empty space | Turn on **Desktop and file menus** in **Language and interface**. File Explorer commands use the folder of the clicked tab. Hold **Shift** before pressing the right button for the Windows menu and right-button drags. Choose **Windows menu** for shell extensions. |
+| Cancel a left-button desktop icon drag | Press the right button during the drag. Release both buttons to see the source icon’s menu. This gesture depends on Explorer cancelling the drag and retaining the selection. |
 
 ## System tray, shortcuts and displays
 
@@ -45,12 +46,13 @@ This page compares Lunokray with Microsoft's guides to [customizing the Windows 
 | Find moved controls | **Compact islands** is on by default. Open Lunokray Quick settings for hidden tray icons, the keyboard layout, Workspaces, Today and notifications in its bottom row. |
 | Open the tray | Use the upward arrow where visible, the Quick settings shortcut or **Win + B**. Click for the app's default action or right-click for its menu. You can reorder icons. Explorer determines which icons and images are available. |
 | Double-click a tray icon | Some apps receive two single clicks. If an app requires a double-click, temporarily show the native taskbar with **Ctrl + Alt + F10**. |
+| Check battery status | The compact bar shows system charge on laptops and tablets. On a desktop PC it omits the power icon. Headset charge appears in the speaker tooltip when available. |
 | Change audio devices | Click the speaker to choose a playback device or microphone. Right-click for mixer commands. Scroll over an app icon to adjust its active audio session. |
 | Manage Wi-Fi, Bluetooth, power and brightness | Direct controls depend on hardware, drivers and current connectivity. Other commands open Windows Settings. |
 | Adjust the clock or open the calendar | Right-click the clock for seconds, date and time visibility and Windows settings. Lunokray supplies a local calendar and reminders. |
 | Change the keyboard layout | Use the layout button. Its context menu opens Windows language settings. The bar's display language is a separate choice. |
 | Show desktop | Click the narrow lower-right edge of a managed monitor. You can turn the button off under **Taskbar**. **Win + D** remains a Windows shortcut. |
-| Change position or size | Align the bar to the left or center along the bottom edge. Compact sizing, colors, glass and auto-hide are separate options. |
+| Change position or size | Align the bar to the left or center. Maximized windows leave room for its actual height on each managed display. **Overlay windows** and automatic hiding let the desktop use the full height. |
 | Play full-screen video or games | A borderless window covering the full display also qualifies. A standard maximized window that only fills the work area leaves the bar visible. |
 | Use multiple monitors | Show the bar on all managed displays or just the main one. Each display has its own DPI, layout and full-screen detection. All bars share the same app list and order. |
 | Open touch and accessibility tools | **System tools** links to keyboard, accessibility, focus, device and app-permission settings. The tablet touchpad, pen menu and Windows recording or casting indicators are not fully replicated. |

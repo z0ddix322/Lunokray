@@ -29,6 +29,7 @@ mod mirror;
 mod navigation;
 mod notices;
 mod outputs;
+mod panel_color;
 mod peek;
 mod personal;
 mod pip;
@@ -286,6 +287,9 @@ fn message(bar: &mut Bar, m: &MSG) -> bool {
             shell::LOOK => bar.switch("look"),
             shell::GALLERY => bar.switch("gallery"),
             shell::SIZES => bar.switch("sizes"),
+            shell::POINTERS => bar.switch("pointers"),
+            shell::RETRY_POINTERS => bar.retry_pointers(),
+            shell::COLORS => bar.switch("colors"),
             shell::STATUS => bar.health(),
             shell::PLAYER => bar.switch("music"),
             shell::SOURCES => bar.switch("pip"),
@@ -434,10 +438,10 @@ fn desktop(review: bool) -> Result<()> {
         bar.apply_personal();
         let result = loop_ui(&mut bar);
         if !bar.safe {
-            let _ = pointers::scheme::request(h, false);
+            let _ = pointers::scheme::request(h, false, false);
         }
         bar.desktop_menu.take();
-        pointers::configure(false);
+        pointers::configure(None);
         bar.planner.close();
         bar.guard.take();
         bar.keys.take();
@@ -455,13 +459,17 @@ fn run(args: &[OsString]) -> Result<()> {
     } else if !mode.starts_with("--check-")
         && !matches!(
             mode,
-            "--guard" | "--restore" | "--exit" | "--status" | "--wallpaper"
+            "--guard" | "--restore" | "--exit" | "--status" | "--wallpaper" | "--retry-pointers"
         )
     {
         let prefs = config::Config::load(&config::Config::path());
         prefs.language.apply();
         if matches!(mode, "--video" | "--mirror") {
-            pointers::configure(prefs.custom_pointers);
+            pointers::configure(
+                prefs
+                    .custom_pointers
+                    .then(|| pointers::Design::from_config(&prefs)),
+            );
         }
     }
     let number = |i: usize| {
@@ -523,10 +531,13 @@ fn run(args: &[OsString]) -> Result<()> {
             return Ok(());
         }
         "--status" | "--player" | "--sources" | "--dismiss" | "--tray-menu" | "--outputs"
-        | "--gallery" | "--sizes" => {
+        | "--gallery" | "--sizes" | "--colors" | "--pointers" | "--retry-pointers" => {
             shell::existing(match mode {
                 "--gallery" => shell::GALLERY,
                 "--sizes" => shell::SIZES,
+                "--pointers" => shell::POINTERS,
+                "--retry-pointers" => shell::RETRY_POINTERS,
+                "--colors" => shell::COLORS,
                 "--player" => shell::PLAYER,
                 "--sources" => shell::SOURCES,
                 "--tray-menu" => shell::TRAY_MENU,

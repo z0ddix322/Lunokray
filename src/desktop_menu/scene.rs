@@ -6,7 +6,8 @@ use crate::{
     graphics::{Layer, Renderer},
     i18n::tr,
     layout::Place,
-    ui::{Rect, Ui, WHITE},
+    panel_color::MenuStyle,
+    ui::{Rect, Ui},
 };
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,15 +29,10 @@ const SIDE: f32 = 242.;
 const GAP: f32 = 5.;
 const PAD: f32 = 8.;
 const SHADOW: f32 = 12.;
-const RADIUS: f32 = 18.;
 const ROW: f32 = 35.;
 const RULE: f32 = 9.;
 const QUICK: f32 = 55.;
 const HEADER: f32 = 33.;
-const ACCENT: u32 = 0xffbea9ff;
-const DANGER: u32 = 0xffff969d;
-const MUTED: u32 = 0xffadaebd;
-const FAINT: u32 = 0xff797a89;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Button {
@@ -47,12 +43,16 @@ pub(super) struct Button {
 }
 pub(super) struct Panel {
     pub bounds: Rect,
+    pub style: MenuStyle,
     pub buttons: Vec<Button>,
     count: Option<u32>,
     layer: Option<Layer>,
 }
 impl Panel {
     pub fn new(target: Target, sub: Option<Flyout>) -> Self {
+        Self::styled(target, sub, MenuStyle::default())
+    }
+    pub fn styled(target: Target, sub: Option<Flyout>, style: MenuStyle) -> Self {
         let width = if sub.is_none() { WIDTH } else { SIDE };
         let count = match (target, sub) {
             (Target::Selected(s), Some(Flyout::Delete)) => Some(s.count),
@@ -87,6 +87,7 @@ impl Panel {
         }
         Self {
             bounds: Rect::new(0., 0., width, y + PAD),
+            style,
             buttons,
             count,
             layer: None,
@@ -100,6 +101,7 @@ impl Panel {
             .map(|b| b.row.action)
     }
     pub fn attach(&mut self, host: &Panel, sub: Flyout, left: bool) {
+        self.style = host.style;
         self.bounds.x = if left {
             host.bounds.x - GAP - self.bounds.w
         } else {
@@ -121,16 +123,20 @@ impl Panel {
         left: bool,
     ) -> Ui {
         let (w, h) = (self.bounds.w, self.bounds.h);
-        let mut ui = Ui::new(w, h, ACCENT);
-        for n in (1..=8).rev() {
-            let d = n as f32;
-            ui.rect(-d, 3. - d, w + 2. * d, h + 2. * d, RADIUS + d, 0x08000000);
-        }
-        ui.gradient(0., 0., w, h, RADIUS, 0xff555561, 0xff343440);
-        ui.gradient(1., 1., w - 2., h - 2., RADIUS - 1., 0xff26262f, 0xff1a1b22);
+        let colors = self.style.ink();
+        let mut ui = Ui::new(w, h, colors.accent);
         if let Some(n) = self.count {
             let question = format!("{} · {n}", tr("Удалить выбранное?"));
-            ui.raw_center(PAD, PAD, w - 2. * PAD, HEADER, &question, 13., WHITE, 600);
+            ui.raw_center(
+                PAD,
+                PAD,
+                w - 2. * PAD,
+                HEADER,
+                &question,
+                13.,
+                colors.text,
+                600,
+            );
         }
         for b in &self.buttons {
             let r = b.rect;
@@ -145,24 +151,24 @@ impl Panel {
             let special = matches!(row.action, Action::Settings);
             let muted = !row.enabled;
             let ink = if muted {
-                FAINT
+                colors.disabled
             } else if danger {
-                DANGER
+                colors.danger
             } else {
-                WHITE
+                colors.text
             };
             let icon = if muted {
-                FAINT
+                colors.disabled
             } else if danger {
-                DANGER
+                colors.danger
             } else if selected || row.checked || special || active {
-                ACCENT
+                colors.accent
             } else {
-                0xffd2d3e2
+                colors.symbol
             };
             if b.rule {
                 let y = r.y - RULE * 0.5;
-                ui.line(16., y, w - 16., y, 1., 0x22ffffff);
+                ui.line(18., y, w - 18., y, 1., colors.rule);
             }
             if selected || active {
                 ui.rect(
@@ -170,14 +176,8 @@ impl Panel {
                     r.y + 0.5,
                     r.w,
                     r.h - 1.,
-                    10.,
-                    match (held, danger, active && !selected) {
-                        (true, true, _) => 0x51fa7178,
-                        (_, true, _) => 0x30fa7178,
-                        (true, _, _) => 0x50c4abff,
-                        (_, _, true) => 0x1fc4abff,
-                        _ => 0x1dffffff,
-                    },
+                    colors.radius.min((r.h - 1.) * 0.5),
+                    colors.highlight(danger, held, active && !selected),
                 );
             }
             if b.quick {
@@ -221,7 +221,11 @@ impl Panel {
                         r.h,
                         if left { "\u{e76b}" } else { "\u{e76c}" },
                         11.5,
-                        MUTED,
+                        if muted {
+                            colors.disabled
+                        } else {
+                            colors.secondary
+                        },
                     );
                 } else if !row.shortcut.is_empty() {
                     let wide = (row.shortcut.chars().count() as f32 * 6.6 + 10.).max(22.);
@@ -232,12 +236,17 @@ impl Panel {
                         r.h,
                         row.shortcut,
                         11.5,
-                        MUTED,
+                        if muted {
+                            colors.disabled
+                        } else {
+                            colors.secondary
+                        },
                         400,
                     );
                 }
             }
         }
+        self.style.desktop_content(&mut ui, colors);
         ui
     }
     pub fn update(
@@ -248,14 +257,38 @@ impl Panel {
         sub: Option<Flyout>,
         left: bool,
     ) -> Result<()> {
+        renderer.set_glass(self.style.glass, self.style.glass_tint);
         let ui = self.display_list(hot, pressed, sub, left);
-        self.layer = Some(renderer.texture(ui, SHADOW, &mut Editor::default())?);
+        // Fractional monitor and menu scales must round to the same pixel
+        // grid for the texture and its stationary destination.
+        self.layer = Some(renderer.texture_for(
+            ui,
+            SHADOW,
+            &mut Editor::default(),
+            Some(self.pose(1., left, false)),
+        )?);
         Ok(())
     }
-    pub fn paint(&self, renderer: &Renderer, t: f32, left: bool, up: bool) -> Result<()> {
+    pub fn pose(&self, t: f32, left: bool, up: bool) -> Place {
+        animated(self.bounds, t, left, up)
+    }
+    pub fn paint_at(&self, renderer: &Renderer, p: Place) -> Result<()> {
         if let Some(layer) = &self.layer {
-            let p = animated(self.bounds, t, left, up);
-            renderer.composite(&layer.bmp, p.aligned(renderer.surface.dpi), 1.)?;
+            // The layer includes the animation margin. Keep the material
+            // inside it and snap both layers to the same presented pose.
+            let p = p.aligned(renderer.surface.dpi);
+            let sx = p.w / (self.bounds.w + SHADOW * 2.);
+            let sy = p.h / (self.bounds.h + SHADOW * 2.);
+            let face = Place {
+                x: p.x + SHADOW * sx,
+                bottom: p.bottom - SHADOW * sy,
+                w: self.bounds.w * sx,
+                h: self.bounds.h * sy,
+                r: self.style.radius * sx.min(sy),
+                alpha: p.alpha,
+            };
+            renderer.context_backdrop(face, self.style);
+            renderer.composite(&layer.bmp, p, 1.)?;
         }
         Ok(())
     }
@@ -305,7 +338,15 @@ impl Bounds {
             work.bottom = work
                 .bottom
                 .min(info.rcMonitor.bottom - (inset * dpi).ceil() as i32);
-            bounds(point, work, dpi, panel)
+            // Menu size follows the user's setting independently of DPI.
+            // Shrink the complete pair only if needed on a small display.
+            let fit_x = (work.right - work.left) as f32 / (WIDTH + SIDE + GAP + 2. * SHADOW);
+            let fit_y = (work.bottom - work.top) as f32 / (panel.bounds.h + 2. * SHADOW);
+            let scale = (dpi * panel.style.scale).min(fit_x).min(fit_y);
+            if scale < 0.60 {
+                return None;
+            }
+            bounds(point, work, scale, panel)
         }
     }
 }
@@ -372,12 +413,35 @@ fn preview_frame(
         })
     } else {
         Target::Background(Background {
+            can_create: true,
             size: 48,
             arrange: false,
             snap: true,
             sort: Some((Sort::Name, true)),
+            ..Background::default()
         })
     };
+    paint_preview(target, sub, hot, opening, unfolding)
+}
+
+pub(crate) fn preview_folder() -> Result<(u32, u32, Vec<u8>)> {
+    let target = Target::Background(Background {
+        explorer: true,
+        can_create: true,
+        can_paste: true,
+        sort: Some((Sort::Name, true)),
+        ..Default::default()
+    });
+    paint_preview(target, Some(Flyout::Create), Some(Action::Folder), 1., 1.)
+}
+
+fn paint_preview(
+    target: Target,
+    sub: Option<Flyout>,
+    hot: Option<Action>,
+    opening: f32,
+    unfolding: f32,
+) -> Result<(u32, u32, Vec<u8>)> {
     let mut first = Panel::new(target, None);
     first.bounds.x = SHADOW;
     first.bounds.y = SHADOW;
@@ -386,7 +450,13 @@ fn preview_frame(
         p.attach(&first, s, false);
         p
     });
-    let width = WIDTH + 2. * SHADOW + if items { 0. } else { SIDE + GAP };
+    let width = WIDTH
+        + 2. * SHADOW
+        + if matches!(target, Target::Selected(_)) {
+            0.
+        } else {
+            SIDE + GAP
+        };
     let height = first.bounds.h + 2. * SHADOW;
     let (w, h) = ((width * 2.) as i32, (height * 2.) as i32);
     let mut renderer = Renderer::new(w, h, 0, 0, 2.)?;
@@ -395,9 +465,9 @@ fn preview_frame(
         p.update(&mut renderer, hot, None, None, false)?;
     }
     renderer.begin();
-    first.paint(&renderer, opening, false, false)?;
+    first.paint_at(&renderer, first.pose(opening, false, false))?;
     if let Some(p) = second.as_ref() {
-        p.paint(&renderer, unfolding, false, false)?;
+        p.paint_at(&renderer, p.pose(unfolding, false, false))?;
     }
     renderer.finish()?;
     Ok((w as u32, h as u32, renderer.surface.pixels().to_vec()))
@@ -450,8 +520,36 @@ pub(crate) fn record_samples(folder: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "appearance_tests.rs"]
+mod appearance_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_folder_actions_have_no_hit_target() {
+        let panel = Panel::new(
+            Target::Background(Background {
+                explorer: true,
+                ..Background::default()
+            }),
+            None,
+        );
+        for action in [
+            Action::Paste,
+            Action::Fly(Flyout::Create),
+            Action::FolderProperties,
+        ] {
+            let button = panel
+                .buttons
+                .iter()
+                .find(|b| b.row.action == action)
+                .unwrap();
+            let r = button.rect;
+            let hit = panel.hit((r.x + r.w / 2., r.y + r.h / 2.));
+            assert_eq!(hit, (action == Action::FolderProperties).then_some(action));
+        }
+    }
     #[test]
     fn both_corners_and_mixed_dpi_keep_every_button_inside_work_area() {
         let work = RECT {
@@ -466,7 +564,11 @@ mod tests {
                 POINT { x: -18, y: -599 },
                 POINT { x: -1280, y: 140 },
             ] {
-                let target = Target::Background(Background::default());
+                let target = Target::Background(Background {
+                    can_create: true,
+                    can_paste: true,
+                    ..Background::default()
+                });
                 let mut root = Panel::new(target, None);
                 let b = bounds(point, work, dpi, &mut root).unwrap();
                 assert!(b.origin.x >= work.left && b.origin.x + b.width <= work.right);

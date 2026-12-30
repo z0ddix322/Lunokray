@@ -1,4 +1,4 @@
-# How Lunokray 2.9.0 uses your data
+# How Lunokray 2.10.7 uses your data
 
 [Project](../README.md) · [User guide](guide.md) · [Windows 11 behavior](windows-11.md)
 
@@ -10,12 +10,12 @@ The profile lives in `%LOCALAPPDATA%\Lunokray`. You can paste that path into Fil
 
 | File or directory | What it holds |
 | --- | --- |
-| `preferences.json` | Display language, panel styles, sizes and spacing, panel behavior, pointer and desktop menu options, notification preferences, and paths to selected wallpaper files |
+| `preferences.json` | Display language, panel styles, per-block colors and transparency, sizes and spacing, panel behavior, pointer and desktop menu options, notification preferences, and paths to selected wallpaper files |
 | `app-pins.json`, `Shortcuts\` | Pinned apps, app identifiers and copies of supported shortcuts. A shortcut can contain launch arguments. |
 | `icon-order.json`, `tray-order.json` | Ordering for app and tray icons |
 | `workspaces.json` | Workspace names, shortcut and mute settings, executable paths or Windows app IDs, and saved window positions, states, display names, work areas and DPI |
 | `planner.json`, `planner.json.bak` | Notes, tasks, reminders, timer settings and a local backup |
-| `health.json` | Local diagnostics about the version, bar processes, displays, module status and rendering |
+| `health.json` | Local diagnostics about the version, bar processes, displays, module status, rendering and session counters for desktop menu input, delivery recovery, menus shown and Windows fallbacks |
 | `startup-error.txt` | An error report if startup fails |
 
 File paths can include your Windows user name and folder names. Keep the profile private. Before reporting a bug, remove personal details from any screenshots or excerpts you share. Paths to apps, media and wallpapers can change when you move to another PC.
@@ -24,15 +24,19 @@ File paths can include your Windows user name and folder names. Keep the profile
 
 - **Launcher and Dock.** Lunokray reads installed apps, supported File Explorer pins, icons and open windows. Window titles support search, previews and unread counts for some apps. Choosing **Recent files** asks Windows for the selected app's recent documents. Changes to Lunokray pins stay in the local profile.
 - **Workspaces.** You decide which apps to add and when to record a layout. A layout snapshot records geometry for ordinary windows. It excludes document names, browser URLs, window captions and command-line arguments. Temporary window and process identifiers help match windows during the session. A workspace can start the selected programs and reposition matching windows. Those programs control their own session recovery.
-- **Keyboard and mouse.** **Win opens the launcher** enables handling of the Win key and supported taskbar shortcuts. Lunokray does not keep a keystroke history. The optional **Desktop context menu** checks the desktop view and its selection when you right-click there. Hold **Shift** before pressing the right button to use the Windows menu or right-button drag. File Explorer windows keep their own menus.
-- **Pointers.** By default Lunokray draws its own pointers inside the app. **Use across Windows** requires a separate confirmation. The Windows-wide change lasts while Lunokray runs. Exiting restores the previous pointer scheme.
+- **Keyboard and mouse.** **Win opens the launcher** enables Win and supported taskbar shortcuts. Lunokray does not keep a keystroke history. The optional **Desktop and file menus** feature checks the list under the pointer and the current selection on the desktop or in File Explorer. It verifies the active tab and folder before running a command. Paste availability uses the clipboard format. Only an explicit paste asks the Shell to transfer files. Hold **Shift** before pressing the right button for Windows menus and right-button drags. The start point of a desktop drag stays in memory during the gesture. Right-clicking during a drag checks the original icon and selection before offering its menu. A listener checks for missed pointer events by comparing one temporary cursor sample in memory. Its status counters contain no click locations, filenames, selections or keys.
+- **File search.** The background worker reads local names and metadata only during a search. Queries and folder listings stay in memory. A small directory cache is discarded when you clear or leave search. Opening a result explicitly hands its path to Windows.
+- **Pointers.** The shared option in **Look and behavior → Pointers** requires confirmation. Lunokray keeps copies of the original shared shapes in the guard process while the option is active and restores them on exit. The saved Windows pointer scheme stays intact.
+- **Work area.** By default the guard reserves a strip of the current desktop on each managed monitor. It tracks the previous work area and releases the strip on pause, exit or **Overlay windows**. When this changes, the guard checks the visible edges of maximized windows and adjusts the height of those that matched the previous work area. Diagnostics record counts per monitor without window titles.
 - **Taskbar and sign-in.** Lunokray hides the Windows taskbar on displays it manages. A helper monitors the main process and restores the system bar on exit. **Start at sign-in** adds a shortcut to the current user's Startup folder.
 
 ## Notifications and reminders
 
 Lunokray calendar reminders and timers work locally. Access to other apps' Windows notifications is off by default. If you request access under **Notifications → Sources**, Windows decides whether to allow it. Access may be unavailable to an unpackaged app.
 
-With permission, Lunokray can read text from notifications across apps. The list holds up to 32 entries in memory. An external notification banner shows the app name and a generic message. Opening the entry can reveal the notification text. Disconnecting Windows removes the local copies. Clearing the list leaves Windows notification history, calendar tasks and timers intact.
+With permission, Lunokray reads notification text and the Windows app identity. It keeps up to 32 Windows entries and 32 local events in memory. External banners show an app name and a generic message. The info button reveals the message. A click can open the matching app. Lunokray never runs commands from message text. A single explicit HTTPS link in a message can be opened in your browser by clicking its domain in the detail view. Disconnecting Windows removes the local copies. Clearing the list preserves Windows notification history, calendar tasks and timers.
+
+**Only Lunokray banners** is optional. While the notification listener is active, the guard temporarily sets `ShowBanner` for eligible existing Windows app senders in the current user's notification settings. The protected `banner-recovery-v1.dat` file contains app IDs and prior banner settings for crash recovery. It contains no notification text. The guard releases the settings on pause, disconnect, disable or exit, and respects subsequent changes made in Windows. The recovery file is removed after restoration. A small lock file prevents two guards from updating the settings at once.
 
 Workspace muting suppresses Lunokray notification banners and reminder sounds while keeping the list available. It leaves Windows notification settings unchanged.
 

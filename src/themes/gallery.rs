@@ -35,7 +35,13 @@ pub(crate) struct Gallery {
     index: usize,
     confirm: bool,
     start: Option<Instant>,
-    direction: f32,
+    offset: f32,
+    duration: f32,
+    spring: bool,
+}
+fn wrap(delta: f32) -> f32 {
+    let n = STYLES.len() as f32;
+    (delta + n * 0.5).rem_euclid(n) - n * 0.5
 }
 impl Gallery {
     pub(crate) fn open(&mut self) {
@@ -44,79 +50,129 @@ impl Gallery {
     }
     pub(crate) fn advance(&mut self, now: Instant) -> bool {
         let Some(t) = self.start else { return false };
-        if now.saturating_duration_since(t).as_millis() >= 187 {
+        if now.saturating_duration_since(t).as_secs_f32() >= self.duration {
             self.start = None;
         }
         true
     }
     fn shift(&self, now: Instant) -> f32 {
-        if let Some(t) = self.start {
-            let progress = (now.saturating_duration_since(t).as_secs_f32() / 0.18).min(1.);
-            return self.direction * 26. * (1. - progress).powi(3);
-        }
-        0.
+        let Some(t) = self.start else {
+            return 0.;
+        };
+        let p = (now.saturating_duration_since(t).as_secs_f32() / self.duration).min(1.);
+        let rest = (1. - p).powi(3) * (1. + 3. * p - if self.spring { 9.5 * p * p } else { 0. });
+        self.offset * rest
+    }
+    fn slide(&mut self, now: Instant, step: i32, cfg: &crate::config::Config) {
+        // Keep the visual position if a wheel tick reverses a transition.
+        self.offset = wrap(self.shift(now) + step as f32);
+        self.spring = cfg.spring_enabled();
+        self.duration = if self.spring {
+            0.26
+        } else if cfg.calm {
+            0.14
+        } else {
+            0.20
+        };
+        self.start = (cfg.motion && self.offset.abs() > 0.0001).then_some(now);
     }
 }
-fn preview(ui: &mut Ui, mut child: Ui, scheme: Choice, shift: f32) {
+fn card(w: f32, h: f32, distance: f32) -> Rect {
+    let scale = (251. / w).min(187. / h);
+    let center = w * scale;
+    let side = (center * 0.71).min((384. - center - 34.) * 0.5);
+    let d = distance.abs().min(2.);
+    let width = if d <= 1. {
+        center + (side - center) * d
+    } else {
+        side * (2. - d)
+    };
+    let dx = if d <= 1. {
+        (184. - side * 0.5) * d
+    } else {
+        184. - width * 0.5
+    };
+    let height = h * (width / w);
+    Rect::new(
+        192. + distance.signum() * dx - width * 0.5,
+        300.5 - height * 0.5,
+        width,
+        height,
+    )
+}
+fn preview(ui: &mut Ui, mut child: Ui, scheme: Choice, distance: f32) {
     let w = child.width + 32.;
     let h = child.height + 32.;
-    let k = (251. / w).min(187. / h);
-    let x = (ui.width - w * k) * 0.5 + shift;
-    let y = 207. + (187. - h * k) * 0.5;
+    let r = card(w, h, distance);
+    if r.w < 1. || r.h < 1. {
+        return;
+    }
+    let (x, y, k) = (r.x, r.y, r.w / w);
     let s = scheme.scheme();
-    ui.rect(x - 2., y - 2., w * k + 4., h * k + 4., 15., 0x38ffffff);
+    let radius = 13f32.min(r.w.min(r.h) * 0.28);
+    ui.rect(x - 2., y - 2., r.w + 4., r.h + 4., radius + 2., 0x38ffffff);
     ui.gradient(
         x,
         y,
-        w * k,
-        h * k,
-        13.,
+        r.w,
+        r.h,
+        radius,
         if scheme.design == 0 { INK } else { s.top },
         if scheme.design == 0 { INK } else { s.bottom },
     );
+    // Bound the text format cache while the miniatures change scale.
+    let font = |pt: f32| ((pt * k * 4.).round() * 0.25).max(0.5);
     let scale = |r: Rect| Rect::new(x + (r.x + 16.) * k, y + (r.y + 16.) * k, r.w * k, r.h * k);
-    for op in child.ops.drain(..) {
-        let mini = match op {
-            Draw::Box(r, rad, fill) => {
-                if r.w >= w - 0.1 && r.h >= h - 0.1 {
-                    continue;
+    if r.w > 14. && r.h > 12. {
+        for op in child.ops.drain(..) {
+            let mini = match op {
+                Draw::Highlight(..) => continue,
+                Draw::Box(r, rad, fill) => {
+                    if r.w >= w - 0.1 && r.h >= h - 0.1 {
+                        continue;
+                    }
+                    Draw::Box(scale(r), rad * k, fill)
                 }
-                Draw::Box(scale(r), rad * k, fill)
-            }
-            Draw::Gradient(r, rad, a, b) => {
-                if r.w >= w - 0.1 && r.h >= h - 0.1 {
-                    continue;
+                Draw::Gradient(r, rad, a, b) => {
+                    if r.w >= w - 0.1 && r.h >= h - 0.1 {
+                        continue;
+                    }
+                    Draw::Gradient(scale(r), rad * k, a, b)
                 }
-                Draw::Gradient(scale(r), rad * k, a, b)
-            }
-            Draw::Text(r, t, z, c, wt, mid, g) => Draw::Text(scale(r), t, z * k, c, wt, mid, g),
-            Draw::Line(a, b, c, d, z, ink) => Draw::Line(
-                x + (a + 16.) * k,
-                y + (b + 16.) * k,
-                x + (c + 16.) * k,
-                y + (d + 16.) * k,
-                z * k,
-                ink,
-            ),
-            Draw::Arc(cx, cy, r, b, e, z, ink) => Draw::Arc(
-                x + (cx + 16.) * k,
-                y + (cy + 16.) * k,
-                r * k,
-                b,
-                e,
-                z * k,
-                ink,
-            ),
-            Draw::Art(r, d, image, _) => Draw::Art(scale(r), d * k, image, false),
-            Draw::Underlay(r, image, opacity) => Draw::Underlay(scale(r), image, opacity),
-            Draw::AppIcon(r, image, _) => Draw::AppIcon(scale(r), image, None),
-            Draw::Field(r, _, _, hint, _) => {
-                Draw::Text(scale(r), hint, 13. * k, GREY, 400, false, false)
-            }
-        };
-        ui.ops.push(mini);
+                Draw::Text(r, t, z, c, wt, mid, g) => {
+                    Draw::Text(scale(r), t, font(z), c, wt, mid, g)
+                }
+                Draw::Line(a, b, c, d, z, ink) => Draw::Line(
+                    x + (a + 16.) * k,
+                    y + (b + 16.) * k,
+                    x + (c + 16.) * k,
+                    y + (d + 16.) * k,
+                    z * k,
+                    ink,
+                ),
+                Draw::Arc(cx, cy, r, b, e, z, ink) => Draw::Arc(
+                    x + (cx + 16.) * k,
+                    y + (cy + 16.) * k,
+                    r * k,
+                    b,
+                    e,
+                    z * k,
+                    ink,
+                ),
+                Draw::Art(r, d, image, _) => Draw::Art(scale(r), d * k, image, false),
+                Draw::Underlay(r, image, opacity) => Draw::Underlay(scale(r), image, opacity),
+                Draw::AppIcon(r, image, _) => Draw::AppIcon(scale(r), image, None),
+                Draw::Field(r, _, _, hint, ..) => {
+                    Draw::Text(scale(r), hint, font(13.), GREY, 400, false, false)
+                }
+            };
+            ui.ops.push(mini);
+        }
     }
-    ui.button("gallery:open", x, y, w * k, h * k, 13., "Открыть панель");
+    let veil = (distance.abs().min(1.) * 128.).round() as u32;
+    if veil > 0 {
+        ui.rect(x, y, r.w, r.h, radius, (veil << 24) | 0x070709);
+    }
 }
 impl Bar {
     pub(crate) fn draw_gallery(&mut self, ui: &mut Ui, now: Instant) {
@@ -161,24 +217,55 @@ impl Bar {
         let n = STYLES.len();
         let delta = self.gallery.shift(now);
         ui.rect(0., 198., 384., 291., 20., 0x0dffffff);
-        for (idx, x) in [((index + n - 1) % n, 0.), ((index + 1) % n, 342.)] {
-            let neighbor = &STYLES[idx];
-            ui.gradient(x + 3., 233., 36., 133., 10., neighbor.top, neighbor.bottom);
-            for j in 0..3 {
-                ui.rect(x + 8., 242. + 37. * j as f32, 26., 32., 6., neighbor.card);
-                ui.rect(x + 12., 248. + 37. * j as f32, 11., 3., 1.5, 0x88ffffff);
-                ui.rect(x + 12., 256. + 37. * j as f32, 19., 2., 1., 0x38ffffff);
+        // Draw non-interactive neighbors with the real layouts. All pages
+        // except Quick settings share their controls between designs, so
+        // read live content only once and restyle the recording.
+        let accent = choice.color(self.cfg.accent);
+        let empty = || Ui::new(w, h, accent);
+        let base = if page == "controls" {
+            None
+        } else {
+            Some(self.page_content(empty(), page, now, choice.design).ops)
+        };
+        for idx in 0..n {
+            let distance = wrap(idx as f32 - index as f32 + delta);
+            if distance.abs() >= 2. {
+                continue;
             }
-            ui.rect(x + 3., 233., 36., 133., 10., 0x82070709);
+            let design = idx as u8;
+            let style = Choice { design, ..choice };
+            let mut child = empty();
+            if let Some(ops) = &base {
+                child.ops.clone_from(ops);
+            } else {
+                crate::control_styles::draw(self, &mut child, design);
+            }
+            style.decorate(&mut child, MARGIN, self.cfg.glass, self.theme_wallpaper());
+            preview(ui, child, style, distance);
         }
-        let child = self.scene(slot, w, h, page, now);
-        preview(ui, child, choice, delta);
-        for (id, g, x, tip) in [
-            ("gallery:prev", "\u{e76b}", 8., "Назад"),
-            ("gallery:next", "\u{e76c}", 332., "Вперёд"),
+        // The three hit targets remain stationary during rapid scrolling.
+        let center = card(w + 32., h + 32., 0.);
+        ui.hit(
+            "gallery:open",
+            center.x,
+            center.y,
+            center.w,
+            center.h,
+            "Открыть панель",
+        );
+        for (id, g, x, side, tip) in [
+            ("gallery:prev", "\u{e76b}", 8., 0., "Назад"),
+            ("gallery:next", "\u{e76c}", 332., 384. - center.x, "Вперёд"),
         ] {
-            ui.rect(x, 279., 44., 44., 22., 0xff292932);
-            ui.button(id, x, 279., 44., 44., 22., tip);
+            let over = ui.hit(id, side, 230., center.x, 141., tip);
+            let fill = if ui.pressed == id {
+                0xff272732
+            } else if over {
+                0xff545366
+            } else {
+                0xff333340
+            };
+            ui.rect(x, 279., 44., 44., 22., fill);
             ui.icon(x, 279., 44., 44., g, 16., WHITE);
         }
         ui.center(8., 399., 368., 27., choice.scheme().name, 16.2, WHITE, 650);
@@ -283,9 +370,7 @@ impl Bar {
                         if let Ok(index) = id[13..].parse::<usize>()
                             && index < ITEMS.len()
                         {
-                            self.gallery.direction =
-                                if index > self.gallery.index { 1. } else { -1. };
-                            self.gallery.start = self.cfg.motion.then(Instant::now);
+                            self.gallery.open();
                             self.gallery.index = index;
                             self.dirty(CONTROL);
                         }
@@ -306,8 +391,7 @@ impl Bar {
         if step != 0 {
             self.gallery.confirm = false;
             choice.design = (current + step).rem_euclid(n) as u8;
-            self.gallery.start = self.cfg.motion.then(Instant::now);
-            self.gallery.direction = step.signum() as f32;
+            self.gallery.slide(Instant::now(), step, &self.cfg);
             self.cfg.themes.picks.remove(page);
             if choice != self.cfg.themes.pick(slot(page), page) {
                 self.cfg.themes.picks.insert(page.to_owned(), choice);
@@ -326,9 +410,60 @@ mod tests {
         let mut child = Ui::new(334., 475., 0);
         child.field("field", 10., 10., 60., 20., "private text", "title", false);
         preview(&mut ui, child, Choice::default(), 0.);
-        assert_eq!(ui.hits.len(), 1);
+        assert!(ui.hits.is_empty());
         assert!(ui.ops.iter().all(|op| !matches!(op, Draw::Field(..))));
-        assert_eq!(ui.hits[0].id, "gallery:open");
+        assert!(
+            !ui.ops
+                .iter()
+                .any(|op| matches!(op,Draw::Text(_,s,..) if s=="private text"))
+        );
+    }
+    #[test]
+    fn miniatures_stay_in_bounds_and_separate_through_wraparound() {
+        for (page, _, _) in ITEMS {
+            let (w, h) = body(page);
+            for step in -200..=200 {
+                let t = step as f32 / 100.;
+                let mut visible = (0..STYLES.len())
+                    .map(|i| wrap(i as f32 + t))
+                    .filter(|d| d.abs() < 2.)
+                    .map(|d| card(w + 32., h + 32., d))
+                    .collect::<Vec<_>>();
+                visible.sort_by(|a, b| a.x.total_cmp(&b.x));
+                assert!((3..=4).contains(&visible.len()));
+                assert!(visible.iter().all(|r| r.x >= 7.99
+                    && r.x + r.w <= 376.01
+                    && r.y >= 206.99
+                    && r.y + r.h <= 394.01));
+                assert!(
+                    visible.windows(2).all(|p| p[0].x + p[0].w <= p[1].x + 0.01),
+                    "{page} at {t} {visible:?}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn scrolling_back_during_a_slide_keeps_every_style_in_place() {
+        let mut gallery = Gallery::default();
+        for spring in [false, true] {
+            let mut cfg = crate::config::Config::default();
+            cfg.spring = spring;
+            let start = Instant::now();
+            gallery.slide(start, 1, &cfg);
+            for i in 0..20 {
+                let now = start + std::time::Duration::from_millis(i * 13);
+                let before = gallery.shift(now);
+                gallery.slide(now, -1, &cfg);
+                assert!(wrap(gallery.shift(now) - before + 1.).abs() < 0.001);
+                gallery.slide(now, 1, &cfg);
+                assert!(wrap(gallery.shift(now) - before).abs() < 0.001);
+            }
+            assert_eq!(gallery.shift(start + std::time::Duration::from_secs(1)), 0.);
+            cfg.motion = false;
+            gallery.slide(start, 1, &cfg);
+            assert!(gallery.start.is_none());
+            assert_eq!(gallery.shift(start), 0.);
+        }
     }
     #[test]
     fn every_gallery_item_is_a_supported_panel() {

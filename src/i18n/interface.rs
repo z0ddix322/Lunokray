@@ -1,6 +1,11 @@
 //! Shared interface strings. Text supplied by the user bypasses this table.
 pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
     Some(match s {
+        "Поверх окон" => ("Overlay windows", "在窗口上方显示"),
+        "Развёрнутые окна займут весь экран за панелью" => (
+            "Maximized windows extend behind the bar",
+            "最大化的窗口将延伸至任务栏下方",
+        ),
         "Приложения  ·  Win" => ("Apps  ·  Win", "应用  ·  Win"),
         "Поиск Windows" => ("Windows Search", "Windows 搜索"),
         "Поиск и вычисления" => ("Search and math", "搜索和计算"),
@@ -116,6 +121,7 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
             ("Language, pointer and desktop menu", "语言、指针和桌面菜单")
         }
         "Язык и интерфейс" => ("Language and interface", "语言和界面"),
+        "Цвет и прозрачность" => ("Color and transparency", "颜色与透明度"),
         "Размеры и отступы" => ("Size and spacing", "大小与间距"),
         "Скруглённые капсулы" => ("Rounded blocks", "圆角胶囊"),
         "Плавные переходы" => ("Animations", "动画效果"),
@@ -147,7 +153,8 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
             ("Change animation style", "切换动画风格")
         }
         "Спокойно" => ("Gentle", "柔和"),
-        "Динамично" => ("Spring", "弹性"),
+        "Динамично" => ("Dynamic", "动感"),
+        "Пружина" => ("Spring", "弹性"),
         "Панель" => ("Taskbar", "任务栏"),
         "Кнопки и поведение панели задач" => {
             ("Taskbar buttons and behavior", "任务栏按钮和行为")
@@ -703,10 +710,10 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
         }
         "Язык интерфейса" => ("Display language", "显示语言"),
         "Компактные островки" => ("Compact islands", "紧凑岛式布局"),
-        "Сеть, громкость, наушники и заряд" => (
-            "Network, volume, headphones and battery",
-            "网络、音量、耳机和电量",
-        ),
+        "Сеть и звук" => ("Network and sound", "网络和声音"),
+        "Сеть, звук и заряд батареи" => {
+            ("Network, sound and battery", "网络、声音和电量")
+        }
         "Меню рабочего стола" => ("Desktop context menu", "桌面右键菜单"),
         "Shift + ПКМ открывает меню Windows" => (
             "Shift + right-click opens the Windows menu",
@@ -726,7 +733,6 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
             "The Windows menu is available instead",
             "当前可用 Windows 菜单",
         ),
-        "Заряд наушников" => ("Headphone battery", "耳机电量"),
         "Как в Windows" => ("Follow Windows", "跟随 Windows"),
         "Подтвердить" => ("Confirm", "确认"),
         "Лунокрай" => ("Lunokray", "Lunokray"),

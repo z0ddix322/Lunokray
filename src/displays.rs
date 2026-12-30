@@ -22,6 +22,7 @@ struct View {
     renderer: Renderer,
     layers: [Option<Layer>; N],
     row: Row,
+    palette: crate::panel_color::Palette,
     visible: bool,
     visibility: crate::visibility::Visibility,
     dirty: u8,
@@ -36,6 +37,7 @@ impl View {
             renderer: Renderer::new(w, hg, x, y, screen.dpi)?,
             layers: std::array::from_fn(|_| None),
             row: Row::default(),
+            palette: Default::default(),
             visible: false,
             visibility: Default::default(),
             dirty: 15,
@@ -46,7 +48,14 @@ impl View {
         if !force && now < self.next && !self.visibility.moving() {
             return Ok(());
         }
-        self.next = now + Duration::from_millis(if bar.cfg.auto_hide { 32 } else { 72 });
+        self.next = now
+            + Duration::from_millis(if bar.page == "colors" {
+                16
+            } else if bar.cfg.auto_hide {
+                32
+            } else {
+                72
+            });
         self.visibility.update(
             now,
             self.screen,
@@ -69,9 +78,18 @@ impl View {
             *p = p.aligned(self.screen.dpi);
         }
         let material = self.renderer.set_glass(bar.cfg.material(), bar.cfg.color());
+        let changed_fill = self
+            .palette
+            .sections
+            .iter()
+            .zip(bar.cfg.panel_colors.sections)
+            .enumerate()
+            .fold(0u8, |mask, (i, (a, b))| mask | (u8::from(*a != b) << i));
         let full = force || material || visible != self.visible || self.row != row;
         if full {
             self.dirty = 15;
+        } else {
+            self.dirty |= changed_fill;
         }
         if !full && (!visible || self.dirty == 0 && !moving) {
             return Ok(());
@@ -95,7 +113,11 @@ impl View {
                     && layer.ui.ops == ui.ops
                 {
                     layer.ui = ui; // keep hit targets current even for identical art
-                    self.dirty &= !(1 << i);
+                    // A paint change can use the existing foreground bitmap
+                    // but the surface underneath it still needs a redraw.
+                    if changed_fill & (1 << i) == 0 {
+                        self.dirty &= !(1 << i);
+                    }
                     continue;
                 }
                 self.layers[i] =
@@ -125,10 +147,15 @@ impl View {
         self.renderer.set_clip(dirty);
         self.renderer.begin();
         if visible {
-            for (&p, layer) in row.iter().zip(&self.layers) {
+            for (i, (&p, layer)) in row.iter().zip(&self.layers).enumerate() {
                 if let Some(l) = layer {
                     let p = self.visibility.translated(p, self.screen);
-                    self.renderer.bar_backdrop(p, false, bar.cfg.islands);
+                    self.renderer.bar_backdrop(
+                        p,
+                        false,
+                        bar.cfg.islands,
+                        bar.cfg.panel_colors.sections[i],
+                    );
                     self.renderer.composite(&l.bmp, p, 1.)?;
                 }
             }
@@ -137,6 +164,7 @@ impl View {
         if !bar.safe || bar.review {
             self.renderer.surface.show(self.h, dirty.as_ref())?;
         }
+        self.palette = bar.cfg.panel_colors;
         self.visible = visible;
         self.visibility.presented = slide;
         self.visibility.blank = !visible;
@@ -219,6 +247,7 @@ pub struct Displays {
     others: Vec<View>,
     owned: Vec<HWND>,
     poll: Option<Instant>,
+    next_insets: Option<Instant>,
     drops: drops::Drops,
     edges: crate::desktop_edge::Edges,
 }
@@ -332,10 +361,28 @@ impl Displays {
             && monitors
                 .iter()
                 .zip(&bar.displays)
-                .all(|(s, (h, existing))| s == existing && ready(HWND(*h as _), *s))
+                .all(|(s, (h, existing))| {
+                    let mut before = *existing;
+                    before.reserved = s.reserved;
+                    *s == before && ready(HWND(*h as _), *s)
+                })
         {
+            // A work-area adjustment is not a topology change. Keep the
+            // active monitor, slider capture, menu and secondary hosts.
+            for (s, (raw, existing)) in monitors.iter().zip(&mut bar.displays) {
+                if s.reserved != existing.reserved {
+                    existing.reserved = s.reserved;
+                    if *raw == bar.hwnd.0 as isize {
+                        bar.screen.reserved = s.reserved;
+                    }
+                    if let Some(view) = self.others.iter_mut().find(|v| v.h.0 as isize == *raw) {
+                        view.screen.reserved = s.reserved;
+                    }
+                }
+            }
             return Ok(());
         }
+        self.next_insets = None;
         bar.apps.window_fx.cancel();
         self.select(bar, bar.primary_hwnd)?;
         self.close_extras();
@@ -397,6 +444,26 @@ impl Displays {
         }
         bar.secondary_visible = self.others.iter().any(|v| v.visible);
         if !bar.safe {
+            if bar.guard.is_some()
+                && bar.pause_until.is_none()
+                && self.next_insets.is_none_or(|t| now >= t)
+            {
+                self.next_insets = Some(now + Duration::from_millis(100));
+                let idle = bar.geometry();
+                let overlay = bar.cfg.overlay_windows || bar.cfg.auto_hide;
+                for &(h, screen) in &bar.displays {
+                    let wanted = idle.work_depth(screen, overlay);
+                    let handle = HWND(h as _);
+                    if shell::work_area::requested(handle) != Some(wanted)
+                        && shell::work_area::request(handle, wanted)
+                    {
+                        // The guard changes the work area without broadcasting
+                        // WM_SETTINGCHANGE to the entire desktop. Observe it
+                        // on the next guard cycle instead of the slow poll.
+                        self.poll = Some(now + Duration::from_millis(330));
+                    }
+                }
+            }
             self.refresh_drops(bar);
             let enabled = |visible: bool, v: &crate::visibility::Visibility| {
                 bar.cfg.taskbar.desktop
@@ -476,5 +543,78 @@ impl Displays {
 impl Drop for Displays {
     fn drop(&mut self) {
         self.close_extras();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn secondary_fill_updates_without_invalidating_unrelated_icons() {
+    use crate::panel_color::Paint;
+    let main = Screen {
+        width: 1920,
+        height: 1080,
+        dpi: 1.,
+        reserved: 48.,
+        ..Default::default()
+    };
+    let mut bar = Bar::new(HWND::default(), main, Default::default(), true, false).unwrap();
+    bar.cfg.glass = false;
+    bar.cfg.auto_hide = false;
+    bar.cfg.sizes.panel = 150;
+    bar.cfg.sizes.icon = 32;
+    bar.cfg.sizes.gap = 3;
+    bar.cfg.sizes.spacing = 6;
+    bar.sync_sizes();
+    bar.apps.demo_catalogue();
+    bar.switch("colors");
+    for (width, height, dpi) in [(1920, 1080, 1.25), (3840, 2160, 2.), (1280, 720, 1.5)] {
+        let screen = Screen {
+            width,
+            height,
+            dpi,
+            left: -width,
+            ..main
+        };
+        let mut v = View::new(HWND::default(), screen).unwrap();
+        let mut now = Instant::now();
+        bar.cfg.panel_colors = Default::default();
+        v.paint(&mut bar, now, true).unwrap();
+        let sample = |v: &View, slot: usize| {
+            let p = v.row[slot];
+            let surface = &v.renderer.surface;
+            let i = 4
+                * ((p.bottom * dpi - p.h * dpi / 2.) as usize * surface.size.cx as usize
+                    + ((p.x + 5.) * dpi) as usize);
+            <[u8; 4]>::try_from(&surface.pixels()[i..i + 4]).unwrap()
+        };
+        let other = sample(&v, CONTROL);
+        let original = v.row;
+        for (transparency, expected) in [
+            (0, 255u8),
+            (20, 204),
+            (51, 125),
+            (70, 77),
+            (100, 1),
+            (0, 255),
+        ] {
+            bar.cfg.panel_colors.sections[DATE] = Some(Paint {
+                rgb: 0x201040,
+                transparency,
+            });
+            now += Duration::from_millis(17);
+            assert_eq!(v.dirty, 0);
+            v.paint(&mut bar, now, false).unwrap();
+            let pixel = sample(&v, DATE);
+            assert_ne!(pixel[3], 0);
+            assert!(
+                pixel[3].abs_diff(expected) <= 1,
+                "dpi={dpi}, transparency={transparency}, {pixel:?}"
+            );
+            if transparency == 0 {
+                assert_eq!(pixel, [64, 16, 32, 255]);
+            }
+            assert_eq!(sample(&v, CONTROL), other);
+            assert_eq!(v.row, original);
+        }
     }
 }

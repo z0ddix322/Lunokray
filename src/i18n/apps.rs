@@ -131,6 +131,16 @@ pub(super) fn lookup(s: &str) -> Option<(&'static str, &'static str)> {
         "На панели" => ("Pinned", "已固定"),
         "Назад" => ("Back", "返回"),
         "Найдено" => ("Results", "搜索结果"),
+        "Поиск приложений, файлов, папок и окон" => (
+            "Search apps, files, folders and windows",
+            "搜索应用、文件、文件夹和窗口",
+        ),
+        "Поиск файлов на дисках…" => {
+            ("Searching local drives…", "正在搜索本地磁盘…")
+        }
+        "Не удалось открыть выбранный файл" => {
+            ("Could not open this file", "无法打开此文件")
+        }
         "Найдите приложение, окно или введите выражение" => {
             (
                 "Search for an app or window, or enter a calculation",

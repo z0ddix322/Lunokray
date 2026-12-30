@@ -6,7 +6,7 @@ fn click(bar: &mut Bar, id: &str) -> Result<bool> {
     settle(bar)?;
     Ok(hit)
 }
-fn point(bar: &Bar, id: &str, t: f32) -> Result<(f32, f32)> {
+pub(super) fn point(bar: &Bar, id: &str, t: f32) -> Result<(f32, f32)> {
     let (l, p) = bar
         .menu
         .as_ref()
@@ -53,7 +53,11 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
         let idle = bar.shown;
         // Press the actual narrow divider, including at fractional scales.
         // Follow each shortcut through the popup's own hit test.
-        for (command, page) in [("a:m:3", "sizes"), ("a:m:4", "gallery")] {
+        for (command, page) in [
+            ("a:m:3", "sizes"),
+            ("a:m:4", "gallery"),
+            ("a:m:5", "colors"),
+        ] {
             let p = bar.shown[APPS];
             let l = bar.layers[APPS].as_ref().unwrap();
             let x =

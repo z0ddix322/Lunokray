@@ -10,17 +10,38 @@ use windows::{
             WLAN_INTF_OPCODE, WLAN_RATE_SET, WlanCloseHandle, WlanFreeMemory, WlanOpenHandle,
             WlanQueryInterface,
         },
-        System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+        System::Power::{
+            GetSystemPowerStatus, POWER_PLATFORM_ROLE, POWER_PLATFORM_ROLE_V2, PlatformRoleMobile,
+            PlatformRoleSlate, PlatformRoleUnspecified, PowerDeterminePlatformRoleEx,
+            SYSTEM_POWER_STATUS,
+        },
     },
     core::GUID,
 };
 
-pub(super) fn probe(_: ()) -> State {
+fn is_portable(role: POWER_PLATFORM_ROLE, battery: Option<bool>) -> bool {
+    role == PlatformRoleMobile
+        || role == PlatformRoleSlate
+        || (role == PlatformRoleUnspecified && battery == Some(true))
+}
+pub(super) fn initial_state() -> State {
+    // Know the strip width before painting the first frame. A desktop UPS
+    // must not turn a desktop into a laptop when the OEM specifies its role.
+    let mut state = read_power();
+    let role = unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) };
+    state.portable = is_portable(role, state.battery);
+    state
+}
+fn read_power() -> State {
     let mut state = State::default();
     let mut power = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&mut power) }.is_ok() {
         apply_power(&mut state, power);
     }
+    state
+}
+pub(super) fn probe(_: ()) -> State {
+    let mut state = read_power();
     if let Some(active) = active_wifi() {
         state.wifi = Some(active.is_some());
         if let Some(profile) = active {
@@ -198,6 +219,26 @@ pub(super) fn label(value: String) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn platform_role_distinguishes_a_desktop_ups_from_a_notebook() {
+        use windows::Win32::System::Power::{PlatformRoleDesktop, PlatformRoleWorkstation};
+        for power in [None, Some(false), Some(true)] {
+            assert!(!is_portable(PlatformRoleDesktop, power));
+            assert!(!is_portable(PlatformRoleWorkstation, power));
+            assert!(is_portable(PlatformRoleMobile, power));
+            assert!(is_portable(PlatformRoleSlate, power));
+            assert_eq!(
+                is_portable(PlatformRoleUnspecified, power),
+                power == Some(true)
+            );
+        }
+        let mut d = State::preview();
+        d.replace_status(State::default());
+        assert!(d.portable);
+        let mut desktop = State::default();
+        desktop.replace_status(State::preview());
+        assert!(!desktop.portable);
+    }
     #[test]
     fn sentinel_values_do_not_look_like_a_charging_battery() {
         let mut state = State::default();

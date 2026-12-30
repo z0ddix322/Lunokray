@@ -9,14 +9,15 @@ pub const IDS: [&str; 4] = ["apps", "music", "controls", "date"];
 pub const HEIGHT: f32 = 44.0;
 pub const MARGIN: f32 = 16.0;
 pub const MS: u64 = 224;
+pub const SPRING_MS: u64 = 368;
 pub fn slot(page: &str) -> usize {
     match page {
         "music" | "notes" | "calc" | "hub" => MUSIC,
         "clock" | "calendar" => DATE,
         "pip" => MUSIC,
         "controls" | "quick_power" | "links" | "themes" | "notices" | "notices_access" | "look"
-        | "gallery" | "sizes" | "spaces" | "personal" | "hotkeys" | "outputs" | "tray"
-        | "style" | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
+        | "gallery" | "sizes" | "colors" | "spaces" | "personal" | "pointers" | "hotkeys"
+        | "outputs" | "tray" | "style" | "wallfiles" | "taskbar" | "system_tools" => CONTROL,
         _ => APPS,
     }
 }
@@ -28,17 +29,18 @@ pub fn body(page: &str) -> (f32, f32) {
         "pip" => (386., 496.),
         "controls" => (334., 475.),
         "personal" => (384., 500.),
+        "pointers" => (384., 548.),
         "spaces" => (740., 464.),
         "tray" => (354., 214.),
         "outputs" => (348., 354.),
         "themes" => (404., 526.),
         "gallery" => (384., 566.),
         "notices" => (390., 485.),
-        "notices_access" => (390., 428.),
+        "notices_access" => (390., 513.),
         "quick_power" => (350., 425.),
         "links" => (350., 386.),
-        "look" => (360., 560.),
-        "sizes" => crate::sizing::BODY,
+        "look" => (360., 620.),
+        "sizes" | "colors" => crate::sizing::BODY,
         "taskbar" => (384., 552.),
         "system_tools" => (384., 486.),
         "style" => (392., 533.),
@@ -109,6 +111,20 @@ pub struct Geometry {
     pub reserve: f32,
 }
 impl Geometry {
+    /// Physical pixels reserved per display. Expanded content, editing a
+    /// menu and hiding for a fullscreen window never move other windows.
+    pub(crate) fn work_depth(mut self, screen: crate::shell::Screen, overlay: bool) -> i32 {
+        if overlay {
+            return 0;
+        }
+        self.screen = screen.logical();
+        self.active = None;
+        self.reserve = 0.;
+        let idle = self.row()[APPS].aligned(screen.dpi);
+        let top = idle.bottom - idle.h;
+        let (_, canvas, _, _) = screen.canvas();
+        canvas - (top * screen.dpi).round() as i32 + (4. * screen.dpi).ceil() as i32
+    }
     pub fn row(self) -> Row {
         let (width, height) = self.screen;
         let mut out = [Place::default(); 4];
@@ -198,6 +214,7 @@ pub struct Motion {
     pub since: Instant,
     pub length: Duration,
     pub calm: bool,
+    pub spring: bool,
 }
 impl Motion {
     pub fn new(row: Row, now: Instant) -> Self {
@@ -207,6 +224,7 @@ impl Motion {
             since: now,
             length: Duration::ZERO,
             calm: false,
+            spring: false,
         }
     }
     pub fn progress(&self, now: Instant) -> f32 {
@@ -221,18 +239,34 @@ impl Motion {
     }
     pub fn at(&self, now: Instant) -> Row {
         let p = self.progress(now);
-        // All edges use exactly the same monotone curve. Never animate top and height separately.
+        // The shared horizontal curve prevents a wide menu from running
+        // into a neighbour. Only the free upper edge may pass its target.
         let t = if self.calm {
             p * p * (3. - 2. * p)
         } else {
             1. - (1. - p).powi(4) * (1. + 4. * p)
         };
-        std::array::from_fn(|i| self.from[i].mix(self.to[i], t))
+        let mut row = std::array::from_fn(|i| self.from[i].mix(self.to[i], t));
+        if self.spring && !self.calm && p > 0. && p < 1. {
+            // A quartic ease with a single soft return, zero speed at
+            // both ends and a 2.7% peak near 60% of the opening time.
+            let bump = 12.4 * p * p * (1. - p).powi(4);
+            for (i, pos) in row.iter_mut().enumerate() {
+                let to = self.to[i];
+                let growth = to.h - self.from[i].h;
+                if to.h > 100. && growth > 0. && to.alpha > 0.9 {
+                    let headroom = (to.bottom - to.h - 2.).max(0.);
+                    let amplitude = growth.min(headroom / 0.032);
+                    pos.h += amplitude * bump;
+                }
+            }
+        }
+        row
     }
-    // Only the texture springs. Its clipping shape and the other blocks
-    // remain monotone and keep their bottom edges locked to the same pixel.
+    // The dynamic mode moves the contents alone. In spring mode the
+    // texture follows the actual shape without a second independent bounce.
     pub fn content_scale(&self, entering: f32) -> f32 {
-        if self.calm {
+        if self.calm || self.spring {
             return 1.;
         }
         let t = entering.clamp(0., 1.);
@@ -263,6 +297,47 @@ mod tests {
             reserve: 48.,
         }
     }
+    #[test]
+    fn work_area_tracks_idle_dock_size_without_a_feedback_loop() {
+        let mut layout = g();
+        layout.islands = true;
+        layout.sizes.panel = 150;
+        layout.bottom = 7.;
+        let mut display = crate::shell::Screen {
+            left: -1920,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            dpi: 1.,
+            reserved: 48.,
+        };
+        assert_eq!(layout.work_depth(display, false), 66);
+        for dpi in [1., 1.25, 1.5, 2., 3.] {
+            display.dpi = dpi;
+            display.width = (1280. * dpi) as i32;
+            display.height = (720. * dpi) as i32;
+            layout.screen = display.logical();
+            layout.active = None;
+            let depth = layout.work_depth(display, false);
+            assert!(depth > 0);
+            let row = layout.row();
+            assert!(row[APPS].h < 55.);
+            let expected = ((row[APPS].h + 7. + 4.) * dpi).round() as i32;
+            assert!((depth - expected).abs() <= 2);
+            for old in [0., 35., 38., 48., 66., 84.] {
+                display.reserved = old;
+                layout.reserve = old;
+                assert_eq!(layout.row(), row);
+                for page in ["launcher", "pointers", "look", "controls"] {
+                    layout.active = Some((slot(page), body(page)));
+                    assert_eq!(layout.work_depth(display, false), depth);
+                    assert_eq!(layout.work_depth(display, true), 0);
+                    layout.active = None;
+                }
+            }
+        }
+    }
+
     #[test]
     fn opens_without_a_jump() {
         let mut layout = g();
@@ -328,6 +403,67 @@ mod tests {
         assert_eq!(motion.at(at)[APPS], from[APPS].mix(to[APPS], 0.5));
         assert_eq!(motion.at(now), from);
         assert_eq!(motion.at(now + Duration::from_millis(MS)), to);
+    }
+    #[test]
+    fn spring_has_one_bounded_crest_and_keeps_the_bottom_edge() {
+        let now = Instant::now();
+        for (w, h) in [(800., 470.), (1280., 576.), (1900., 618.)] {
+            for page in ["controls", "calendar", "launcher", "look", "music", "notes"] {
+                let i = slot(page);
+                let mut geometry = g();
+                geometry.screen = (w, h);
+                geometry.sizes.panel = 150;
+                geometry.sizes.menus = 125;
+                geometry.order = [DATE, CONTROL, MUSIC, APPS];
+                let from = geometry.row();
+                geometry.active = Some((i, body(page)));
+                let to = geometry.row();
+                let mut m = Motion::new(from, now);
+                m.spring = true;
+                m.transition(from, to, now, SPRING_MS);
+                let mut prev = from;
+                let mut falling = false;
+                let mut peak = 0f32;
+                for tick in 0..=SPRING_MS {
+                    let row = m.at(now + Duration::from_millis(tick));
+                    for j in 0..N {
+                        assert_eq!(row[j].bottom, from[j].bottom);
+                        assert!(
+                            row[j].x >= -0.01
+                                && row[j].x + row[j].w <= w + 0.01
+                                && row[j].rect().y >= 0.
+                        );
+                        assert!((row[j].x - to[j].x).abs() <= (prev[j].x - to[j].x).abs() + 0.001);
+                    }
+                    if row[i].h + 0.001 < prev[i].h {
+                        falling = true;
+                    }
+                    if falling {
+                        assert!(row[i].h <= prev[i].h + 0.001);
+                    }
+                    peak = peak.max(row[i].h);
+                    prev = row;
+                }
+                assert_eq!(prev, to);
+                assert!(falling && peak > to[i].h);
+                assert!((peak - to[i].h) / (to[i].h - from[i].h) < 0.029);
+                // A close or a rapid reversal starts from the actual presented
+                // shape and may never shrink below the compact strip.
+                for tick in [24, 96, 189, 222, 336] {
+                    let mut motion = Motion::new(from, now);
+                    motion.spring = true;
+                    motion.transition(from, to, now, SPRING_MS);
+                    let mid = motion.at(now + Duration::from_millis(tick));
+                    motion.transition(mid, from, now, MS);
+                    assert_eq!(motion.at(now), mid);
+                    for t in (0..=MS).step_by(4) {
+                        let at = motion.at(now + Duration::from_millis(t));
+                        assert!(at[i].h >= from[i].h - 0.001);
+                        assert_eq!(at[i].bottom, from[i].bottom);
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn fits_different_desktops() {

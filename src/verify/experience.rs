@@ -31,11 +31,33 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
     bar.close(false);
     bar.cfg.islands = true;
     bar.cfg.themes = Default::default();
-    bar.reposition(0, true);
-    bar.repaint();
-    settle(bar)?;
+    let portable = bar.devices.state.portable;
+    for (mobile, name) in [(false, "island-desktop"), (true, "island-laptop")] {
+        bar.devices.state.portable = mobile;
+        bar.reposition(0, true);
+        bar.repaint();
+        settle(bar)?;
+        let mut expected = vec!["s:controls", "s:speaker"];
+        if mobile {
+            expected.push("s:power");
+        }
+        let mut ok = bar.layers[CONTROL].as_ref().is_some_and(|l| {
+            l.ui.hits.iter().map(|h| h.id.as_str()).eq(expected)
+                && (l.ui.width - crate::islands::width(&bar.devices.state)).abs() < 0.1
+        });
+        save(bar, dir, name)?;
+        ok &= click(bar, "s:speaker")?
+            && bar.page == "outputs"
+            && bar.layers[CONTROL].as_ref().is_some_and(|l| {
+                ["m:volume", "s:mute", "out:playback", "out:input"]
+                    .iter()
+                    .all(|id| l.ui.hits.iter().any(|h| h.id == *id))
+            });
+        verify(log, name, ok);
+        bar.close(false);
+        settle(bar)?;
+    }
     for (id, page) in [
-        ("s:audio", "outputs"),
         ("s:power", "quick_power"),
         ("s:controls", "controls"),
         ("s:speaker", "outputs"),
@@ -45,6 +67,10 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
         bar.close(false);
         settle(bar)?;
     }
+    bar.devices.state.portable = portable;
+    bar.reposition(0, true);
+    bar.repaint();
+    settle(bar)?;
     let mut ok = click(bar, "s:controls")? && click(bar, "s:look")? && click(bar, "s:personal")?;
     for next in [
         Language::English,
@@ -79,6 +105,72 @@ pub(super) fn exercise(bar: &mut Bar, dir: &Path, log: &mut Vec<Value>) -> Resul
     ok &= click(bar, "personal:system")? && bar.pointer_confirm && !bar.cfg.system_pointers;
     ok &= click(bar, "s:look")? && !bar.pointer_confirm && bar.desktop_menu.is_none();
     verify(log, "personal-reversible-no-os-writes", ok);
+    let before = bar.cfg.clone();
+    bar.cfg.glass = true;
+    bar.cfg
+        .panel_colors
+        .sections
+        .fill(Some(crate::panel_color::Paint {
+            rgb: 0x0b0b10,
+            transparency: 29,
+        }));
+    bar.repaint();
+    settle(bar)?;
+    save(bar, dir, "look-glass")?;
+    let mut toggle = click(bar, "s:overlay")? && bar.cfg.overlay_windows != before.overlay_windows;
+    toggle &= click(bar, "s:overlay")? && bar.cfg.overlay_windows == before.overlay_windows;
+    verify(log, "window-overlay-toggle-reversible", toggle);
+    let mut pointers = click(bar, "s:pointers")? && bar.page == "pointers";
+    save(bar, dir, "pointers")?;
+    pointers &= click(bar, "ptr:palette:1")?
+        && bar.cfg.pointer_style.palette == crate::pointers::Palette::Dark;
+    pointers &= click(bar, "ptr:scale:125")? && bar.cfg.pointer_style.scale == 125;
+    pointers &= click(bar, "ptr:motion")?
+        && bar.cfg.pointer_style.animated != before.pointer_style.animated;
+    pointers &= click(bar, "ptr:scope:2")? && bar.pointer_confirm && !bar.cfg.system_pointers;
+    save(bar, dir, "pointers-confirm")?;
+    pointers &= click(bar, "s:look")? && !bar.pointer_confirm && !bar.cfg.system_pointers;
+    pointers &= click(bar, "s:pointers")?
+        && click(bar, "ptr:scope:2")?
+        && click(bar, "ptr:confirm")?
+        && bar.cfg.system_pointers;
+    pointers &= click(bar, "ptr:scope:1")? && !bar.cfg.system_pointers && bar.cfg.custom_pointers;
+    pointers &= click(bar, "ptr:reset")? && bar.cfg.pointer_style == Default::default();
+    verify(log, "pointer-gallery-dpi-scope-confirm-and-reset", pointers);
+    for (page, frame, rows) in [
+        ("search", "file-search", 5),
+        ("launcher", "file-launcher", 6),
+    ] {
+        bar.switch(page);
+        settle(bar)?;
+        for ch in "Luna".encode_utf16() {
+            bar.character(ch);
+            settle(bar)?;
+        }
+        let mut files = bar.apps.preview_files();
+        bar.dirty(APPS);
+        settle(bar)?;
+        files &= click(bar, "a:files")?;
+        let count = |bar: &Bar, prefix: &str| {
+            bar.layers[APPS].as_ref().map_or(0, |l| {
+                l.ui.hits
+                    .iter()
+                    .filter(|h| h.id.starts_with(prefix))
+                    .count()
+            })
+        };
+        files &=
+            count(bar, "a:r:") == rows && count(bar, "a:file:") == 1 && count(bar, "a:loc:") == 1;
+        save(bar, dir, frame)?;
+        if page == "search" {
+            files &= click(bar, "a:next")? && count(bar, "a:r:") == 1;
+            files &= click(bar, "a:prev")? && count(bar, "a:r:") == rows;
+        }
+        files &= click(bar, "a:all")? && click(bar, "a:clear")? && count(bar, "a:loc:") == 0;
+        verify(log, frame, files);
+    }
+    bar.cfg = before;
+    bar.repaint();
     bar.switch("look");
     settle(bar)?;
     let opened = click(bar, "s:gallery")?;

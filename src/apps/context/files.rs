@@ -40,6 +40,53 @@ fn local_file(path: &str) -> bool {
             .split('\\')
             .all(|s| !s.is_empty() && s != "." && s != "..")
 }
+fn reveal_item(target: &HSTRING) -> bool {
+    let mut pidl = std::ptr::null_mut();
+    let parsed = unsafe { SHParseDisplayName(target, None, &raw mut pidl, 0, None) };
+    // A complete item ID with no children opens its parent and selects
+    // the exact item, including names with commas and spaces.
+    let ok = parsed.is_ok()
+        && !pidl.is_null()
+        && unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) }.is_ok();
+    if !pidl.is_null() {
+        unsafe { CoTaskMemFree(Some(pidl.cast())) };
+    }
+    ok
+}
+impl Apps {
+    pub(in crate::apps) fn file_result(&self, hit: &filesearch::Hit, reveal: bool) -> Vec<Cmd> {
+        if !self.interactive || !self.searching() || !self.files.hits().contains(hit) {
+            return vec![];
+        }
+        let tx = self.file_commands.tx.clone();
+        let hit = hit.clone();
+        let started = thread::Builder::new()
+            .name("file-result".into())
+            .spawn(move || {
+                let _sta = os::Apartment::new();
+                if !hit.still_local() {
+                    let _ = tx.send("Файл больше недоступен");
+                    return;
+                }
+                if reveal {
+                    if !reveal_item(&HSTRING::from(hit.path.as_os_str())) {
+                        let _ = tx.send("Не удалось показать файл в Проводнике");
+                    }
+                } else if !hit
+                    .path
+                    .to_str()
+                    .is_some_and(|p| crate::system::launch(p, ""))
+                {
+                    let _ = tx.send("Не удалось открыть выбранный файл");
+                }
+            });
+        if started.is_ok() {
+            vec![Cmd::Close]
+        } else {
+            vec![Cmd::Toast("Не удалось открыть выбранный файл".into())]
+        }
+    }
+}
 
 fn desktop_exe(app: &App) -> Option<&str> {
     let path = if is_exe(&app.exe) {
@@ -164,18 +211,7 @@ impl Apps {
                 let target = HSTRING::from(path.as_str());
                 match command {
                     FileCommand::Reveal => {
-                        let mut pidl = std::ptr::null_mut();
-                        let parsed =
-                            unsafe { SHParseDisplayName(&target, None, &raw mut pidl, 0, None) };
-                        // A complete item ID with no children opens its parent
-                        // and selects the file, including names with commas.
-                        let ok = parsed.is_ok()
-                            && !pidl.is_null()
-                            && unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) }.is_ok();
-                        if !pidl.is_null() {
-                            unsafe { CoTaskMemFree(Some(pidl.cast())) };
-                        }
-                        if !ok {
+                        if !reveal_item(&target) {
                             let _ = tx.send("Не удалось показать файл в Проводнике");
                         }
                     }

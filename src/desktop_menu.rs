@@ -1,20 +1,28 @@
 //! Optional context menu for the Windows desktop. The input thread claims an
-//! entire physical click and asks for a Shell selection only after release.
+//! entire desktop click and asks for a Shell selection only after release.
 //! The menu STA owns every Shell object and the layered window. Preview creates
 //! neither a listener, a window, nor a real selection.
+#[cfg(feature = "review")]
+mod fixture;
+#[cfg(feature = "review")]
+mod folder_fixture;
+mod health;
 mod input;
 mod model;
+mod motion;
 mod popup;
 mod scene;
 mod shell_view;
 
+use crate::panel_color::MenuStyle;
+use health::Fallback;
 use input::{Event, Gesture};
 #[cfg(feature = "review")]
 pub(crate) use popup::check_private_popup;
-use popup::{Decision, Popup};
+use popup::{Closing, Decision, Popup};
 use shell_view::{Plan, Resolver};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{
         AtomicBool, AtomicU32,
         Ordering::{AcqRel, Acquire, Release},
@@ -37,6 +45,7 @@ use windows::{
 const CLASS: PCWSTR = w!("Lunokray.DesktopMenu.1");
 const WAKE: u32 = WM_APP + 47;
 const DISMISS: u32 = WM_APP + 48;
+const DRAG_TIMER: usize = 0x4c44;
 
 // Hide/focus messages from an earlier use of the same HWND must never
 // dismiss a new popup that has already replaced it.
@@ -48,15 +57,19 @@ pub(crate) fn preview(items: bool) -> Result<(u32, u32, Vec<u8>)> {
     scene::preview(items)
 }
 
+pub(crate) use motion::set_spring;
+pub(crate) use scene::preview_folder;
 #[cfg(test)]
 pub(crate) use scene::record_samples;
 pub(crate) use scene::set_clearance;
 
 #[derive(Default)]
 struct Shared {
+    style: Mutex<MenuStyle>,
     alive: AtomicBool,
     visible: AtomicBool,
     serial: AtomicU32,
+    health: health::Health,
     passive: bool,
     ready: AtomicBool,
     worker: AtomicU32,
@@ -78,6 +91,24 @@ impl Shared {
 }
 pub(crate) struct DesktopMenu(Arc<Shared>);
 impl DesktopMenu {
+    // Per-session totals only. Never record the click location or selection.
+    pub(crate) fn counts(&self) -> serde_json::Value {
+        self.0.health.counts()
+    }
+    pub(crate) fn appearance(&self) -> serde_json::Value {
+        let style = *self.0.style.lock().unwrap_or_else(|e| e.into_inner());
+        serde_json::json!({
+            "Source": "apps",
+            "Design": style.theme.design,
+            "Color": format!("#{:06X}", style.paint.map_or_else(||style.theme.strip_rgb(), |p|p.rgb)),
+            "Custom": style.paint.is_some(),
+            "CustomTransparency": style.paint.map(|p|p.transparency),
+            "Glass": style.glass,
+            "Accent": format!("#{:06X}", style.accent & 0x00ff_ffff),
+            "Scale": (style.scale * 100.).round() as u32,
+            "Radius": style.radius,
+        })
+    }
     pub(crate) fn ready(&self) -> bool {
         self.0.ready.load(Acquire) && !self.stopped()
     }
@@ -86,15 +117,19 @@ impl DesktopMenu {
         !self.0.alive.load(Acquire)
     }
 
-    pub(crate) fn start(parent: HWND) -> Option<Self> {
-        Self::spawn(parent, false)
+    pub(crate) fn start(parent: HWND, style: MenuStyle) -> Option<Self> {
+        Self::spawn(parent, false, style)
     }
-    fn spawn(parent: HWND, passive: bool) -> Option<Self> {
+    pub(crate) fn set_style(&self, style: MenuStyle) {
+        *self.0.style.lock().unwrap_or_else(|e| e.into_inner()) = style;
+    }
+    fn spawn(parent: HWND, passive: bool, style: MenuStyle) -> Option<Self> {
         if parent.is_invalid() || crate::shell::pid(parent) != std::process::id() {
             return None;
         }
         let shared = Arc::new(Shared {
             passive,
+            style: Mutex::new(style),
             ..Shared::default()
         });
         shared.alive.store(true, Release);
@@ -124,11 +159,11 @@ pub(crate) fn probe() -> bool {
     let Some(parent) = Host::new() else {
         return false;
     };
-    let Some(handle) = DesktopMenu::spawn(parent.0, true) else {
+    let Some(handle) = DesktopMenu::spawn(parent.0, true, MenuStyle::default()) else {
         return false;
     };
     let state = handle.0.clone();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while state.alive.load(Acquire) && !state.ready.load(Acquire) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -146,9 +181,11 @@ pub(crate) fn probe() -> bool {
 
 #[cfg(feature = "review")]
 fn valid_geometry(resolver: &Resolver) -> bool {
-    let Some(area) = resolver.desktop_bounds() else {
+    let Some((view, list, area)) = resolver.desktop_bounds() else {
         return false;
     };
+    input::check_desktop_route(resolver, view, list, area);
+    resolver.check_explorer();
     let mut matched = false;
     for screen in crate::shell::Screen::all() {
         let l = screen.left.max(area.left);
@@ -194,7 +231,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_ERASEBKGND => LRESULT(1),
             WM_CLOSE | WM_CANCELMODE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_KILLFOCUS => {
                 if let Some(serial) = SHOWING.get() {
-                    let _ = PostMessageW(Some(h), DISMISS, WPARAM(serial as usize), LPARAM(0));
+                    let _ = PostMessageW(
+                        Some(h),
+                        DISMISS,
+                        WPARAM(serial as usize),
+                        LPARAM(msg as isize),
+                    );
                 }
                 LRESULT(0)
             }
@@ -203,8 +245,22 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
 }
 struct Host(HWND);
+fn host_styles(outgoing: bool) -> (WINDOW_EX_STYLE, WINDOW_STYLE) {
+    let style = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST;
+    if outgoing {
+        (
+            style | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            WS_POPUP | WS_DISABLED,
+        )
+    } else {
+        (style, WS_POPUP)
+    }
+}
 impl Host {
     fn new() -> Option<Self> {
+        Self::create(false)
+    }
+    fn create(outgoing: bool) -> Option<Self> {
         unsafe {
             let module = HINSTANCE(GetModuleHandleW(None).ok()?.0);
             let cls = WNDCLASSW {
@@ -217,11 +273,12 @@ impl Host {
             if RegisterClassW(&cls) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return None;
             }
+            let (extra, style) = host_styles(outgoing);
             let h = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST,
+                extra,
                 CLASS,
                 w!("Lunokray"),
-                WS_POPUP,
+                style,
                 0,
                 0,
                 1,
@@ -253,27 +310,92 @@ struct Worker<'a> {
     hwnd: HWND,
     parent: HWND,
     resolver: Resolver,
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
+    drag: Option<(input::Drag, Plan)>,
     session: Option<Session>,
+    outgoing: Option<Closing>,
     spare: Option<crate::graphics::Renderer>,
     events: Receiver<Event>,
 }
 impl Worker<'_> {
-    fn close(&mut self) -> Option<Plan> {
+    fn cancel_exit(&mut self) {
+        if let Some(exit) = self.outgoing.take() {
+            self.spare = Some(exit.recycle());
+        }
+    }
+    fn detach(&mut self) -> Option<Session> {
         SHOWING.set(None);
         if self.shared.visible.swap(false, AcqRel) {
             Popup::hide(self.hwnd);
         }
-        let session = self.session.take()?;
+        self.session.take()
+    }
+    fn dismiss(&mut self) {
+        if let Some(session) = self.detach() {
+            self.outgoing = session
+                .popup
+                .dismiss(&mut self.spare, self.shared.serial.load(Acquire));
+        }
+    }
+    fn close(&mut self) -> Option<Plan> {
+        // A fresh click or a Shell command gets a clean desktop immediately.
+        self.cancel_exit();
+        let session = self.detach()?;
         self.spare = Some(session.popup.recycle());
         Some(session.plan)
     }
-    fn receive(&mut self, event: Event) {
-        let Event::Show(gesture) = event else {
-            if self.session.as_ref().is_some_and(|s| !s.gesture.active()) {
-                self.close();
-            }
+    fn stop_drag(&mut self) {
+        if self.drag.take().is_some() {
+            let _ = unsafe { KillTimer(Some(self.hwnd), DRAG_TIMER) };
+        }
+    }
+    fn poll_drag(&mut self) {
+        let Some((drag, _)) = self.drag.as_mut() else {
             return;
+        };
+        let state = drag.poll(self.shared);
+        if state == input::DragProgress::Wait {
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(self.hwnd), DRAG_TIMER) };
+        let Some((drag, plan)) = self.drag.take() else {
+            return;
+        };
+        if state == input::DragProgress::Ready
+            && drag.current(self.shared)
+            && plan.still_at_origin()
+        {
+            let gesture = drag.gesture(self.shared);
+            if gesture.claim() {
+                self.present(gesture, plan, drag.at);
+            }
+        }
+    }
+    fn receive(&mut self, event: Event) {
+        self.stop_drag();
+        let gesture = match event {
+            Event::Outside => {
+                if self.session.as_ref().is_some_and(|s| !s.gesture.active()) {
+                    self.dismiss();
+                }
+                return;
+            }
+            Event::Drag(drag) => {
+                if !drag.current(self.shared) {
+                    return;
+                }
+                self.close();
+                if let Some(plan) = self.resolver.drag_source(drag.site)
+                    && drag.current(self.shared)
+                    && unsafe { SetTimer(Some(self.hwnd), DRAG_TIMER, 12, None) } != 0
+                {
+                    self.shared.health.drag_sources.fetch_add(1, AcqRel);
+                    self.drag = Some((drag, plan));
+                    self.poll_drag();
+                }
+                return;
+            }
+            Event::Show(g) => g,
         };
         if !gesture.claim() {
             return;
@@ -282,21 +404,29 @@ impl Worker<'_> {
         if !gesture.current() {
             return;
         }
-        let Some(plan) = self.resolver.prepare(gesture.site, || gesture.current()) else {
-            gesture.fallback();
-            return;
+        let plan = match self.resolver.prepare(gesture.site, || gesture.current()) {
+            Ok(plan) => plan,
+            Err(reason) => {
+                gesture.fallback(reason);
+                return;
+            }
         };
+        let point = plan.site.point;
+        self.present(gesture, plan, point);
+    }
+    fn present(&mut self, gesture: Gesture, plan: Plan, point: POINT) {
         if !gesture.current() {
             return;
         }
-        let Some(mut popup) = Popup::prepare(plan.target, plan.site.point, &mut self.spare) else {
-            gesture.fallback();
+        let style = *self.shared.style.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut popup) = Popup::styled(plan.target, point, &mut self.spare, style) else {
+            gesture.fallback(Fallback::Render);
             return;
         };
         let selected = gesture.current() && plan.still_selected();
         if !selected || !gesture.current() {
             self.spare = Some(popup.recycle());
-            gesture.fallback();
+            gesture.fallback(Fallback::Stale);
             return;
         }
         SHOWING.set(Some(gesture.serial));
@@ -306,11 +436,25 @@ impl Worker<'_> {
             Popup::hide(self.hwnd);
             self.spare = Some(popup.recycle());
             if !shown {
-                gesture.fallback();
+                gesture.fallback(Fallback::DisplayMenu);
             }
             return;
         }
         self.shared.visible.store(true, Release);
+        // A second press can land between finish() and publishing visibility.
+        // In that case the listener already cancelled the first request.
+        if !gesture.active() {
+            self.detach();
+            self.spare = Some(popup.recycle());
+            return;
+        }
+        if matches!(plan.target, model::Target::Selected(_)) {
+            self.shared.health.file_menus.fetch_add(1, AcqRel);
+        }
+        if gesture.from_drag {
+            self.shared.health.drag_shown.fetch_add(1, AcqRel);
+        }
+        self.shared.health.shown.fetch_add(1, AcqRel);
         self.session = Some(Session {
             gesture,
             plan,
@@ -318,6 +462,22 @@ impl Worker<'_> {
         });
     }
     fn dispatch(&mut self, msg: &MSG) {
+        if msg.hwnd == self.hwnd && msg.message == WM_TIMER && msg.wParam.0 == DRAG_TIMER {
+            self.poll_drag();
+            return;
+        }
+        if let Some(exit) = &self.outgoing
+            && msg.hwnd == exit.hwnd()
+            && matches!(
+                msg.message,
+                WM_TIMER | WM_CLOSE | WM_DISPLAYCHANGE | WM_ENDSESSION
+            )
+        {
+            if !exit.tick(msg, self.shared.serial.load(Acquire)) {
+                self.cancel_exit();
+            }
+            return;
+        }
         if msg.hwnd.is_invalid() && msg.message == WAKE {
             while self.shared.alive.load(Acquire)
                 && let Ok(event) = self.events.try_recv()
@@ -328,12 +488,16 @@ impl Worker<'_> {
         }
         if msg.hwnd == self.hwnd && self.shared.visible.load(Acquire) {
             if self.session.as_ref().is_some_and(|s| !s.gesture.active()) {
-                self.close();
+                self.dismiss();
                 return;
             }
             if msg.message == DISMISS {
                 if SHOWING.get() == Some(msg.wParam.0 as u32) {
-                    self.close();
+                    if msg.lParam.0 == WM_KILLFOCUS as isize {
+                        self.dismiss();
+                    } else {
+                        self.close();
+                    }
                 }
                 return;
             }
@@ -355,15 +519,16 @@ impl Worker<'_> {
                     return;
                 };
                 let decision = s.popup.handle(msg, s.plan.site.root());
-                if let Some(d) = decision {
+                if let Some(Decision::Invoke(sub, action)) = decision {
                     let gesture = s.gesture.clone();
                     if let Some(plan) = self.close()
-                        && let Decision::Invoke(sub, action) = d
                         && gesture.active()
                         && crate::shell::pid(self.parent) == std::process::id()
                     {
                         plan.execute(self.parent, sub, action);
                     }
+                } else if decision == Some(Decision::Close) {
+                    self.dismiss();
                 } else if !s.popup.refresh(msg) {
                     // Once the custom menu appeared, a later paint failure
                     // must not open another context menu behind it.
@@ -405,7 +570,9 @@ fn run(parent: HWND, shared: &Arc<Shared>) {
         parent,
         resolver,
         shared,
+        drag: None,
         session: None,
+        outgoing: None,
         spare,
         events,
     };
@@ -417,5 +584,6 @@ fn run(parent: HWND, shared: &Arc<Shared>) {
         worker.dispatch(&msg);
     }
     shared.stop();
+    worker.stop_drag();
     worker.close();
 }

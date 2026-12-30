@@ -59,6 +59,7 @@ pub struct Press {
     pub target: Target,
     pub start: (f32, f32),
     pub is_drag: bool,
+    pub drag_since: Option<Instant>,
     pub origin: Row,
     pub order: [String; 4],
     pub button: u32,
@@ -80,6 +81,7 @@ pub struct Bar {
     pub data: PathBuf,
     pub cfg: Config,
     pub sizing: crate::sizing::Editor,
+    pub colors: crate::panel_color::Editor,
     pub wall: crate::wallpaper::Controller,
     pub auto: bool,
     pub apps: Apps,
@@ -209,6 +211,7 @@ impl Bar {
             pointer_state: Default::default(),
             desktop_menu: None,
             sizing: Default::default(),
+            colors: Default::default(),
             gallery: Default::default(),
             themes: Default::default(),
             notices: crate::notices::Center::new(safe),
@@ -302,7 +305,7 @@ impl Bar {
         Ok(())
     }
     pub fn expanded(&self) -> Option<usize> {
-        if matches!(self.page, "" | "appmenu" | "sizes") {
+        if matches!(self.page, "" | "appmenu" | "sizes" | "colors") {
             None
         } else {
             Some(slot(self.page))
@@ -313,7 +316,7 @@ impl Bar {
             self.dock_start() + 7. + self.apps.width(),
             254.,
             if self.cfg.islands {
-                crate::islands::WIDTH
+                crate::islands::width(&self.devices.state)
             } else {
                 195.
             },
@@ -363,7 +366,7 @@ impl Bar {
         self.redraw = true;
     }
     pub fn dirty_page(&mut self) {
-        if matches!(self.page, "appmenu" | "sizes") {
+        if matches!(self.page, "appmenu" | "sizes" | "colors") {
             self.dirty(4);
         } else if let Some(i) = self.expanded() {
             self.dirty(i);
@@ -396,6 +399,7 @@ impl Bar {
         }
         self.hide_peek();
         self.motion.calm = self.cfg.calm;
+        self.motion.spring = self.cfg.spring_enabled() && ms == MS;
         self.motion.transition(
             self.shown,
             target,
@@ -404,6 +408,8 @@ impl Bar {
                 0
             } else if self.cfg.calm {
                 ms * 9 / 10
+            } else if self.motion.spring && self.expanded().is_some() {
+                SPRING_MS
             } else {
                 ms
             },
@@ -582,6 +588,9 @@ impl Bar {
         }
         let prior = self.expanded();
         let was = self.page;
+        if matches!(was, "launcher" | "search") && was != id {
+            self.apps.stop_search();
+        }
         if was == "appmenu" && id != "appmenu" {
             self.apps.clear_context();
         }
@@ -597,6 +606,7 @@ impl Bar {
             }
         }
         self.pointer_confirm = false;
+        self.notices.reset_confirmation();
         if id == "gallery" {
             self.gallery.open();
         }
@@ -641,6 +651,8 @@ impl Bar {
         self.page = id;
         if id == "sizes" {
             self.sizing.open(&self.cfg);
+        } else if id == "colors" {
+            self.colors.open(&self.cfg);
         }
         let active = self.expanded();
         for i in 0..4 {
@@ -675,7 +687,9 @@ impl Bar {
         }
         self.repaint();
         self.reposition(
-            if matches!(id, "appmenu" | "sizes") || matches!(was, "appmenu" | "sizes") {
+            if matches!(id, "appmenu" | "sizes" | "colors")
+                || matches!(was, "appmenu" | "sizes" | "colors")
+            {
                 148
             } else {
                 MS

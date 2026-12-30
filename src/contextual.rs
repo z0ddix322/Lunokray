@@ -208,6 +208,7 @@ fn items(place: Zone, o: Options) -> Menu {
                 LOOK,
                 ("Размеры и отступы", "\u{e9e9}", Panel("sizes")),
                 ("Галерея стилей", "\u{e771}", Panel("gallery")),
+                ("Цвет и прозрачность", "\u{e790}", Panel("colors")),
                 ("Кнопки и поведение панели", "\u{e9d2}", Panel("taskbar")),
                 ("Системные инструменты", "\u{e765}", Panel("system_tools")),
                 ("Рабочий стол", "\u{e7f4}", Desktop),
@@ -689,7 +690,7 @@ mod tests {
         for place in [Zone::Bar, Zone::Search, Zone::Tasks] {
             assert!(choices(place, desktop).starts_with(&[MANAGER.2, TASKBAR.2]));
         }
-        for page in ["sizes", "gallery"] {
+        for page in ["sizes", "gallery", "colors"] {
             assert!(choices(Zone::Bar, desktop).contains(&Panel(page)));
         }
         assert!(choices(Zone::Volume, desktop).contains(&MIXER.2));

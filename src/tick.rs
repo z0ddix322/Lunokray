@@ -305,7 +305,7 @@ impl Bar {
                 self.ready_tray = !visible && owner == std::process::id();
             }
             if self.visible {
-                if self.page == "personal" && self.cfg.system_pointers {
+                if matches!(self.page, "personal" | "pointers") && self.cfg.system_pointers {
                     let state = crate::pointers::scheme::status(self.primary_hwnd);
                     if self.pointer_state != state {
                         self.pointer_state = state;
